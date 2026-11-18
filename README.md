@@ -114,7 +114,7 @@ These commands are available in the container's Fish shell:
 | `lm [args...]` | Alias for `lemonade`. Use `lm list`, `lm backends`, `lm config`, etc. |
 | `list [pattern...]` | Downloaded models, one row each, with their aliases, type, context, and size. |
 | `preflight` | Check that container backends can run: Docker socket, network, model paths, GPU group. |
-| `install <recipe> [backend]` | Install or update a backend. Without a backend, the recipe's default. |
+| `install <recipe> [backend]` | Install or update a backend. Without a backend, the recipe's default. Tags a container backend's image so prunes without `-a` keep it. |
 | `install --all` | Install every backend marked with `"install"` in `config.json`. |
 | `versions` | Inventory installed backends, container images, ROCm runtimes, and executables. |
 | `rocm-info` | Installed ROCm runtimes and diagnostic tools. |

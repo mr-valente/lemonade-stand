@@ -113,13 +113,17 @@ This image adds three things around that:
   Set `GPU_MAX_HW_QUEUES=1` on this container; it is forwarded to container
   backends by default. Vulkan backends, `llamacpp:nathanw` included, are not
   affected.
-- **Pruning images removes idle backends.** A backend's image is pulled by
-  digest and is in use only while a model is loaded on it. `docker image prune`
-  therefore removes it, and so does any scheduled cleanup of unused images,
-  such as Komodo's Auto Prune, which runs daily when it is on for the server.
-  Lemonade still lists the backend as installed, and its models fail to load.
-  Turn scheduled pruning off on the host that runs this container. `versions`
-  reports an image that has gone missing, and `install` pulls it again.
+- **Pruning with `-a` removes idle backends.** Lemonade pulls a backend's
+  image by digest without a tag, so Docker counts it as dangling, and the image
+  is in use only while a model is loaded on it. `install` therefore tags it as
+  `<repository>:lemonade-<recipe>-<backend>`, which keeps it through
+  `docker image prune` and `docker system prune`. An upgrade moves the tag to
+  the new image and leaves the old one for the next prune. Nothing keeps an
+  idle backend through a prune with `-a`, and every prune Komodo runs uses
+  `-a`, its daily Auto Prune included, so turn Auto Prune off on the host that
+  runs this container. After such a prune Lemonade still lists the backend as
+  installed and its models fail to load; `versions` reports the missing image,
+  and `install` pulls it again.
 - **Guest tier.** Lemonade classes every container backend as *guest*:
   maintained by a contributor, with no support or update guarantee. Lemonade
   pins and validates the image digests it ships; the engines themselves are

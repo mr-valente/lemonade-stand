@@ -59,8 +59,25 @@ function curl
     end
 end
 
+# Backend markers live in a sandbox, never in this machine's cache.
+set -gx LEMONADE_BACKEND_DIR (mktemp -d)
+set -g gufo_digest sha256:(string repeat -n 64 a)
+
+# Stand in for the Docker host: the pinned gufo image beside an unrelated one.
+function docker
+    switch "$argv[1] $argv[2]"
+        case 'image ls'
+            printf '%s\n' 1111 2222
+        case 'image inspect'
+            printf '%s\n' example/other@sha256:(string repeat -n 64 b) example/toolbox@$gufo_digest ''
+        case 'tag *'
+            set -ga docker_tags "$argv[2] $argv[3]"
+    end
+end
+
 function installs
     set -g install_requests
+    set -g docker_tags
     install $argv >/dev/null 2>&1
     set -g install_status $status
 end
@@ -108,6 +125,26 @@ assert_equal '' "$install_requests" 'install --all with nothing marked installs 
 installs --all --config "$sandbox/missing.json"
 assert_equal 1 "$install_status" 'install --all needs its configuration file'
 
+# Container backends: the image Lemonade pinned by digest gets a tag.
+mkdir -p $LEMONADE_BACKEND_DIR/gufo/rocm $LEMONADE_BACKEND_DIR/llamacpp/rocm
+echo "rocm-10.0-gufo@$gufo_digest" >$LEMONADE_BACKEND_DIR/gufo/rocm/version.txt
+echo b1375 >$LEMONADE_BACKEND_DIR/llamacpp/rocm/version.txt
+
+installs gufo
+assert_equal "example/toolbox@$gufo_digest example/toolbox:lemonade-gufo-rocm" "$docker_tags" 'installing a container backend tags its pinned image'
+assert_equal 0 "$install_status" 'tagging leaves the install status alone'
+
+installs llamacpp rocm
+assert_equal '' "$docker_tags" 'a native backend tags nothing'
+
+printf '%s\n' '{"gufo": {"install": true}, "llamacpp": {"backend": "rocm", "install": true}}' >"$sandbox/config.json"
+installs --all --config "$sandbox/config.json"
+assert_equal "example/toolbox@$gufo_digest example/toolbox:lemonade-gufo-rocm" "$docker_tags" 'install --all tags each container image once'
+
+echo "rocm-10.0-gufo@sha256:"(string repeat -n 64 c) >$LEMONADE_BACKEND_DIR/gufo/rocm/version.txt
+installs gufo
+assert_equal '' "$docker_tags" 'a pinned image missing from the host is not tagged'
+
 set -l recipes (complete -C 'install ' | string replace -r '\t.*' '')
 for expected in llamacpp gufo sd-cpp
     assert_contains $expected "completion offers the $expected recipe" $recipes
@@ -119,6 +156,6 @@ assert_contains nathanw\t'installable, container' 'completion describes a contai
 assert_contains rocm\t'update available, native, default' 'completion marks the default backend' $backends
 assert_not_contains metal 'completion hides unsupported backends' (string replace -r '\t.*' '' -- $backends)
 
-rm -rf -- "$sandbox"
+rm -rf -- "$sandbox" "$LEMONADE_BACKEND_DIR"
 test "$tests_failed" -eq 0; or exit 1
 echo 'All install tests passed.'
