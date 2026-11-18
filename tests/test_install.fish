@@ -55,7 +55,8 @@ function curl
         printf '%s\n' "$system_info_fixture"
     else if string match -q '*/install' -- $url
         set -ga install_requests (printf '%s\n' $argv[-1] | jq -r '"\(.recipe):\(.backend) stream=\(.stream) force=\(.force)"')
-        echo '{"status":"success"}'
+        # Like the server, no trailing newline.
+        printf '%s' '{"status":"success"}'
     end
 end
 
@@ -133,6 +134,10 @@ echo b1375 >$LEMONADE_BACKEND_DIR/llamacpp/rocm/version.txt
 installs gufo
 assert_equal "example/toolbox@$gufo_digest example/toolbox:lemonade-gufo-rocm" "$docker_tags" 'installing a container backend tags its pinned image'
 assert_equal 0 "$install_status" 'tagging leaves the install status alone'
+set -l output (install gufo 2>&1)
+assert_equal 'Installing gufo:rocm...|{"status":"success"} (tagged)' (string join '|' -- $output) 'a tagged install says so on its result line'
+set -l output (install llamacpp rocm 2>&1)
+assert_equal '{"status":"success"}' (string join '|' -- $output) 'an untagged install prints only the result line'
 
 installs llamacpp rocm
 assert_equal '' "$docker_tags" 'a native backend tags nothing'

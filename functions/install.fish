@@ -83,9 +83,8 @@ function __install_tag_image --argument-names recipe backend
     test -n "$reference"; or return 0
 
     set -l tag (string split -m 1 @ -- $reference)[1]:lemonade-$recipe-$backend
-    if docker tag $reference $tag 2>/dev/null
-        echo "Tagged the image $tag, so a prune without -a keeps it."
-    end
+    # The server's reply carries no newline, so this lands on the same line.
+    docker tag $reference $tag 2>/dev/null; and printf ' (tagged)'
     return 0
 end
 
@@ -213,5 +212,6 @@ function install --description 'Install Lemonade backends via the API'
     __install_backend $recipe $backend $stream $force
     set -l install_status $status
     __install_tag_image $recipe $backend
+    echo ""
     return $install_status
 end
