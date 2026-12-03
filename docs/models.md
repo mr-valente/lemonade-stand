@@ -220,7 +220,7 @@ update user.Phi-4-Mini-GGUF user.nomic-embed
 # Update everything that has a newer revision
 update --all
 
-# Update everything, then reclaim the space the old revisions used
+# Update everything, then reclaim whatever the old revisions left behind
 update --all --prune
 ```
 
@@ -273,9 +273,12 @@ and reports failure if the model is still outdated or incomplete.
 
 ### Reclaiming disk space
 
-An in-place upgrade leaves the previous revision in the HuggingFace cache. That
-is what makes the upgrade safe, but the old weights are dead once the new ones
-land. `--prune` removes them:
+An in-place upgrade keeps the previous revision until the new one is complete;
+that is what makes it safe. Once it is, Lemonade (since 2026.49) deletes the
+files the update replaced, unless another model still uses them. It can leave
+the rest of an old snapshot behind, such as files no checkpoint names, and it
+never touches revisions left by earlier versions or other tools. `update`
+mentions how much is left when there is any, and `--prune` removes it:
 
 ```fish
 update --all --prune        # update, then clean up

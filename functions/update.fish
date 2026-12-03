@@ -225,6 +225,11 @@ end
 #
 # Whatever that leaves unreferenced in blobs/ (the layout huggingface tooling
 # writes; Lemonade's own downloader writes real files) is reclaimed too.
+#
+# Since 2026.49 Lemonade deletes the files an update replaced, and any snapshot
+# directory that leaves empty, once the new revision is complete. What remains
+# for this to find is the rest of an old snapshot (files no checkpoint names),
+# revisions from before 2026.49 or from other tools, and their blobs.
 
 # __update_prune_plan [SUPERSEDED_PATH...] -- [REPO_DIR...]
 # Emits one tab-separated record per reclaimable path:
@@ -868,10 +873,17 @@ function update --description 'Update downloaded Lemonade models to their latest
         return 1
     end
 
+    # Lemonade removes most of a replaced revision itself, so mention a prune
+    # only when one would still reclaim something.
     if test (count $repo_dirs) -gt 0; and not set -q _flag_prune
-        echo ""
-        echo "Tip: the revisions these models replaced are still on disk."
-        echo "     Run 'update --prune' to reclaim that space."
+        set -l plan (__update_prune_plan $superseded -- $repo_dirs)
+        set -l bytes 0
+        test (count $plan) -gt 0; and set bytes (__update_prune_size $plan)
+        if test "$bytes" -gt 0
+            echo ""
+            echo "Tip: "(__update_human_size $bytes)" of the replaced revisions is still on disk."
+            echo "     Run 'update --prune' to reclaim it."
+        end
     end
 
     test (count $flm_unchecked) -eq 0
