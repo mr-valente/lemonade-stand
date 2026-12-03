@@ -73,9 +73,9 @@ need an unlimited memlock limit:
       memlock: { soft: -1, hard: -1 }
 ```
 
-At startup the entrypoint gives the image's `render` group the ID that owns the
-host's render node. Lemonade passes that group to container backends, which run
-without privileges and open the GPU through it.
+Container backends run without privileges. Lemonade adds each one to the
+groups that own these device nodes, so a backend that runs as an ordinary user,
+such as Gufo, can still open the GPU. `preflight` checks the nodes.
 
 ## Environment variables
 

@@ -24,7 +24,8 @@ need other hardware.
 | `llamacpp:vulkan` | core, native | llama.cpp on Vulkan | Any GGUF |
 | `llamacpp:cpu` | core, native | llama.cpp on the CPU alone | Any GGUF |
 | `llamacpp:nathanw`, `llamacpp:halobox` | guest, container | llama.cpp forks for Strix Halo | Any GGUF |
-| `llamacpp-hrx:hrx` | experimental, native | Early access to AMD's experimental HRX GPU backend for llama.cpp | 28 catalog GGUFs; chat only |
+| `llamacpp-hrx:hrx` | experimental, native | Early access to AMD's experimental HRX GPU backend for llama.cpp | 29 catalog GGUFs; chat only |
+| `loom:hrx` | experimental, native | AMD Loom, serving compiled model bundles on AMD's experimental HRX runtime | 52 catalog `-Loom` bundles, some with MTP and vision; not yet measured here |
 | `gufo:rocm`, `rocmfpx:rocm`, `halogen:rocm`, `ds4:rocm` | guest, container | Engines described in [Container backends](container-backends.md#the-backends) | Their own catalogs |
 | `flm:npu` | core, native | FastFlowLM, a runtime for the Ryzen AI NPU | 51 NPU model builds, each with its own context limit |
 | `vllm:rocm` | experimental, python | vLLM, a serving engine built for batched requests | FP16 safetensors checkpoints |
@@ -148,6 +149,9 @@ keep beside the server's own settings:
 
 - `"install": true` installs the section's `backend`. When that is unset or
   `auto`, it installs the recipe's default backend.
+- Sections carry Lemonade's config names, which differ from the recipe for
+  three: `hrx` installs `llamacpp-hrx`, `sdcpp` installs `sd-cpp`, and
+  `ryzenai` installs `ryzenai-llm`.
 - `"install": [...]` installs each named backend.
 
 After pulling a new image, `install --all` brings every backend up to the

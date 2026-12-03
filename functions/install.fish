@@ -12,9 +12,11 @@ function __install_usage
     echo '  "install": ["rocm", "nathanw"]  each named backend'
 end
 
-# config.json names two sections differently from the recipes they configure.
+# config.json names three sections differently from the recipes they configure.
 function __install_api_recipe --argument-names recipe
     switch $recipe
+        case hrx
+            echo llamacpp-hrx
         case ryzenai
             echo ryzenai-llm
         case sdcpp
@@ -69,6 +71,9 @@ end
 # Docker counts the image as dangling and even a plain `docker image prune`
 # deletes it. A tag keeps it through any prune without -a. An upgrade moves the
 # tag to the new image, which leaves the old one dangling for the next prune.
+# When a backend's image moves to another repository, as gufo:rocm's did in
+# Lemonade 2026.49, the tag is dropped from the old repository as well; that
+# image is deleted unless something else still uses it.
 function __install_tag_image --argument-names recipe backend
     source (builtin path dirname (status filename))/backend-path.fish
     set -l marker (__lemonade_backend_root)/$recipe/$backend/version.txt
@@ -84,7 +89,14 @@ function __install_tag_image --argument-names recipe backend
 
     set -l tag (string split -m 1 @ -- $reference)[1]:lemonade-$recipe-$backend
     # The server's reply carries no newline, so this lands on the same line.
-    docker tag $reference $tag 2>/dev/null; and printf ' (tagged)'
+    docker tag $reference $tag 2>/dev/null; or return 0
+    printf ' (tagged)'
+
+    for stale in (docker image ls --format '{{.Repository}}:{{.Tag}}' 2>/dev/null \
+            | string match -- "*:lemonade-$recipe-$backend")
+        test "$stale" = "$tag"; and continue
+        docker rmi $stale >/dev/null 2>&1
+    end
     return 0
 end
 

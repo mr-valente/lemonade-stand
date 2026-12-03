@@ -84,15 +84,27 @@ for directory in "$hub" $extra; do
     fi
 done
 
-# 4. GPU access. Backends run without privileges and open the GPU through the
-# render group, whose ID must be the one that owns the device nodes.
-node=$(find /dev/dri -maxdepth 1 -name 'renderD*' 2>/dev/null | head -n 1)
-if [[ -z $node ]]; then
-    fail "No GPU render node under /dev/dri" "Pass the GPU through: privileged, or devices: /dev/dri and /dev/kfd."
-elif [[ $(stat -c %g "$node") == "$(getent group render | cut -d: -f3)" ]]; then
-    pass "render group matches $node (gid $(stat -c %g "$node"))"
+# 4. GPU access. Backends run without privileges, and Lemonade adds each one to
+# the groups that own the GPU's device nodes, but never to root's group. A
+# backend that runs as an ordinary user, as Gufo does, can open a node only
+# through one of those groups or when the node is open to everyone.
+render=$(find /dev/dri -maxdepth 1 -name 'renderD*' 2>/dev/null | head -n 1)
+if [[ ! -c /dev/kfd || -z $render ]]; then
+    fail "The GPU is not passed through" "Run privileged, or pass devices: /dev/kfd and /dev/dri."
 else
-    fail "render group does not own $node" "Restart the container; its entrypoint aligns the group."
+    closed=()
+    for node in /dev/kfd "$render"; do
+        if [[ $(stat -c %g "$node") == 0 ]] && (((8#$(stat -c %a "$node") & 6) != 6)); then
+            closed+=("$node")
+        fi
+    done
+    if ((${#closed[@]})); then
+        fail "${closed[*]}: owned by root's group and closed to others" \
+            "Backends that run as a user, such as Gufo, cannot open it. Give it the render group on the host."
+    else
+        # Group IDs, not names: this image's names for the host's IDs differ.
+        pass "GPU devices /dev/kfd and $render (gid $(stat -c %g /dev/kfd "$render" | sort -un | paste -sd/ -))"
+    fi
 fi
 
 forwarded=()

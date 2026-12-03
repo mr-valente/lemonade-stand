@@ -7,16 +7,6 @@ export XDG_RUNTIME_DIR
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
 
-# Lemonade gives container backends the GPU through this image's render group,
-# so the group must carry the ID that owns the host's device nodes.
-render_node=$(find /dev/dri -maxdepth 1 -name 'renderD*' 2>/dev/null | head -n 1 || true)
-if [[ -n $render_node ]]; then
-    render_gid=$(stat -c %g "$render_node")
-    if [[ $render_gid != 0 && $render_gid != "$(getent group render | cut -d: -f3)" ]]; then
-        groupmod --non-unique --gid "$render_gid" render || true
-    fi
-fi
-
 # Container backends run on the host's Docker daemon.
 if [[ -S /var/run/docker.sock ]]; then
     # A backend outlives a Lemonade that was killed rather than stopped, and

@@ -31,7 +31,7 @@ Container backend preflight
   ok    Docker daemon reachable (29.8.2)
   ok    Host networking
   ok    Model path is the same on the host: /srv/lemonade/huggingface/hub
-  ok    render group matches /dev/dri/renderD128 (gid 988)
+  ok    GPU devices /dev/kfd and /dev/dri/renderD128 (gid 988)
   note  Forwarded to backends: GPU_MAX_HW_QUEUES=1
 ```
 
@@ -54,8 +54,8 @@ host's containers. Lemonade's rootless path needs Podman on the host and a
 | `halogen:rocm` | Engine for AI agents with kernels built for each model; 262,144-token context by default. Needs Linux 6.18.4 or newer with `CONFIG_HSA_AMD_SVM` | Qwen3.8-Flash-Next in Halogen's own format (119 GB) | [Peonist](https://github.com/peonist-ai/halogen-flash-server), proprietary; free, including commercial use |
 | `ds4:rocm` | DwarfStar4, a self-contained DeepSeek V4 engine that streams weights from SSD when they do not fit in memory | DeepSeek-V4-Flash, V4.1-Flash and GLM-5.3-Flash, 93 to 366 GB | [antirez](https://github.com/antirez/ds4), MIT |
 
-All but Halogen are packaged as images by Donato Capitella
-([kyuz0](https://hub.docker.com/u/kyuz0)).
+Gufo publishes its own image and Peonist publishes Halogen's; Donato Capitella
+([kyuz0](https://hub.docker.com/u/kyuz0)) packages the rest.
 
 For which of these to run, and how they compare with the built-in backends,
 see [Choosing a language model backend](backends.md#choosing-a-language-model-backend).
@@ -93,11 +93,13 @@ Lemonade starts each one without privileges: every capability dropped,
 mounted read-only, and a private network with no route to the internet. With
 `log_level` set to `debug`, the server log shows the full `docker run` command.
 
-This image adds three things around that:
+Most engines run as root inside their container. Gufo runs as an ordinary user
+(uid 1000), so it reads model files as someone other than their owner, and it
+opens the GPU through the groups that own the device nodes, which Lemonade adds
+it to.
 
-- **GPU group.** Backends open the GPU through the `render` group. The
-  entrypoint gives the image's `render` group the ID that owns the host's
-  render node, so the group Lemonade passes along is the right one.
+This image adds two things around that:
+
 - **Environment forwarding.** Lemonade passes a backend only the variables it
   sets itself. Variables named in `LEMONADE_CONTAINER_ENV` (default
   `GPU_MAX_HW_QUEUES`) are forwarded from this container when they are set, so
@@ -118,10 +120,12 @@ This image adds three things around that:
   is in use only while a model is loaded on it. `install` therefore tags it as
   `<repository>:lemonade-<recipe>-<backend>`, which keeps it through
   `docker image prune` and `docker system prune`. An upgrade moves the tag to
-  the new image and leaves the old one for the next prune. Nothing keeps an
-  idle backend through a prune with `-a`, and every prune Komodo runs uses
-  `-a`, its daily Auto Prune included, so turn Auto Prune off on the host that
-  runs this container. After such a prune Lemonade still lists the backend as
+  the new image and leaves the old one for the next prune. When an upgrade
+  moves a backend to another repository, as Gufo's did in Lemonade 2026.49,
+  `install` removes the old repository's tag, and with it the old image unless
+  a container still uses it. Nothing keeps an idle backend through a prune
+  with `-a`, and every prune Komodo runs uses `-a`, its daily Auto Prune
+  included, so turn Auto Prune off on the host that runs this container. After such a prune Lemonade still lists the backend as
   installed and its models fail to load; `versions` reports the missing image,
   and `install` pulls it again.
 - **Guest tier.** Lemonade classes every container backend as *guest*:
@@ -138,5 +142,6 @@ This image adds three things around that:
 | `lemonade backends` shows `action_required` | The daemon is unreachable. Mount the Docker socket; run `preflight`. |
 | Load fails with "got no address on its network", or times out waiting for the backend | The container is not on host networking. Set `network_mode: host`. |
 | Load fails and the backend log says the model is a directory or cannot be opened | The model path differs between container and host. Docker created an empty directory at the missing host path; remove it, then mount the weights at the same path on both sides. |
-| The model loads but runs on the CPU | The backend could not open the GPU. Run `preflight` and check the render group line. |
+| The model loads but runs on the CPU | The backend could not open the GPU. Run `preflight` and check the GPU devices line. |
+| Gufo fails to load and its log reports permission denied on a model file | Gufo runs as uid 1000, not root. Make the model files readable by others on the host: `chmod -R o+rX` on the model directory. |
 | A stopped Lemonade left containers behind | Restart `lemonade-stand`; the entrypoint removes them. Or: `docker rm -f $(docker ps -aq --filter label=ai.lemonade)`. |

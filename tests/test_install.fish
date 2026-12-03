@@ -45,6 +45,8 @@ set -g system_info_fixture '{"recipes":{
     "rocm":{"state":"installed","format":"container"}}},
   "sd-cpp":{"default_backend":"vulkan","display_name":"StableDiffusion.cpp","backends":{
     "vulkan":{"state":"installable","format":"native"}}},
+  "llamacpp-hrx":{"default_backend":"hrx","display_name":"Llama.cpp HRX","backends":{
+    "hrx":{"state":"installable","format":"native"}}},
   "ryzenai-llm":{"default_backend":"npu","display_name":"Ryzen AI","backends":{
     "npu":{"state":"unsupported","format":"native"}}}}}'
 
@@ -65,20 +67,29 @@ set -gx LEMONADE_BACKEND_DIR (mktemp -d)
 set -g gufo_digest sha256:(string repeat -n 64 a)
 
 # Stand in for the Docker host: the pinned gufo image beside an unrelated one.
+# The tags it holds are set per test; `rmi` is recorded, not carried out.
+set -g host_tags
 function docker
     switch "$argv[1] $argv[2]"
         case 'image ls'
-            printf '%s\n' 1111 2222
+            if contains -- --format $argv
+                printf '%s\n' $host_tags
+            else
+                printf '%s\n' 1111 2222
+            end
         case 'image inspect'
             printf '%s\n' example/other@sha256:(string repeat -n 64 b) example/toolbox@$gufo_digest ''
         case 'tag *'
             set -ga docker_tags "$argv[2] $argv[3]"
+        case 'rmi *'
+            set -ga docker_removed $argv[2]
     end
 end
 
 function installs
     set -g install_requests
     set -g docker_tags
+    set -g docker_removed
     install $argv >/dev/null 2>&1
     set -g install_status $status
 end
@@ -94,6 +105,9 @@ assert_equal 'gufo:rocm stream=false force=false' "$install_requests" 'a recipe 
 
 installs sdcpp
 assert_equal 'sd-cpp:vulkan stream=false force=false' "$install_requests" 'a config section name maps to its recipe'
+
+installs hrx
+assert_equal 'llamacpp-hrx:hrx stream=false force=false' "$install_requests" 'the hrx config section maps to the llamacpp-hrx recipe'
 
 installs no-such-recipe
 assert_equal 1 "$install_status" 'an unknown recipe without a backend is an error'
@@ -142,13 +156,27 @@ assert_equal '{"status":"success"}' (string join '|' -- $output) 'an untagged in
 installs llamacpp rocm
 assert_equal '' "$docker_tags" 'a native backend tags nothing'
 
+# The same backend's tag in another repository: the image moved, and its old tag
+# would otherwise keep the old image through every prune.
+set -g host_tags example/toolbox:lemonade-gufo-rocm old/toolbox:lemonade-gufo-rocm \
+    old/toolbox:lemonade-llamacpp-halobox example/toolbox:latest
+installs gufo
+assert_equal old/toolbox:lemonade-gufo-rocm "$docker_removed" 'an install drops its tag from a former repository, and only that tag'
+set -g host_tags example/toolbox:lemonade-gufo-rocm
+installs gufo
+assert_equal '' "$docker_removed" 'an install whose tag is only in its own repository removes nothing'
+set -g host_tags
+
 printf '%s\n' '{"gufo": {"install": true}, "llamacpp": {"backend": "rocm", "install": true}}' >"$sandbox/config.json"
 installs --all --config "$sandbox/config.json"
 assert_equal "example/toolbox@$gufo_digest example/toolbox:lemonade-gufo-rocm" "$docker_tags" 'install --all tags each container image once'
 
 echo "rocm-10.0-gufo@sha256:"(string repeat -n 64 c) >$LEMONADE_BACKEND_DIR/gufo/rocm/version.txt
+set -g host_tags old/toolbox:lemonade-gufo-rocm
 installs gufo
 assert_equal '' "$docker_tags" 'a pinned image missing from the host is not tagged'
+assert_equal '' "$docker_removed" 'an untagged install leaves other repositories alone'
+set -g host_tags
 
 set -l recipes (complete -C 'install ' | string replace -r '\t.*' '')
 for expected in llamacpp gufo sd-cpp
