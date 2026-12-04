@@ -39,6 +39,8 @@ function reset_fixture
     set -g failure_mode ''
     set -g inventory_reads 0
     set -g shared false
+    set -g alias_row false
+    set -g alias_removed
 end
 function __update_api --argument-names method url body timeout
     switch "$url"
@@ -73,6 +75,9 @@ function __delete_api --argument-names method url body timeout
             end
             if test "$shared" = true
                 printf '%s\n' "$models" | jq -c '.data += [{id:"Other-FLM",recipe:"flm",downloaded:true,checkpoint:"gemma4-it:e2b"}]'
+            else if test "$alias_row" = true
+                # Lemonade lists an alias of a built-in as a row with the target's checkpoint.
+                printf '%s\n' "$models" | jq -c '.data += [{id:"kabosu",recipe:"flm",downloaded:false,checkpoint:"gemma4-it:e2b"}]'
             else
                 echo "$models"
             end
@@ -81,7 +86,14 @@ function __delete_api --argument-names method url body timeout
             test "$failure_mode" = delete; and return 1
             echo '{"status":"success"}'
         case /internal/aliases
-            echo '{"aliases":[]}'
+            if test "$alias_row" = true
+                echo '{"aliases":[{"alias":"kabosu","target":"Old-FLM","recipe":"flm"}]}'
+            else
+                echo '{"aliases":[]}'
+            end
+        case '/internal/aliases/*'
+            set -ga alias_removed (string replace '/internal/aliases/' '' -- "$url")
+            echo '{"status":"deleted"}'
         case /api/v1/downloads
             echo '[]'
         case /api/v1/system-info
@@ -165,6 +177,19 @@ delete --yes Old-FLM >"$sandbox/output" 2>"$sandbox/error"
 check 'shared FLM weights are protected before native deletion' test $status -eq 1
 check 'shared FLM registration is untouched' test -z "$deleted"
 check 'shared FLM weights are kept' test -f "$FLM_MODEL_PATH/models/Old/model.q4nx"
+reset_fixture
+set alias_row true
+delete --yes Old-FLM >"$sandbox/output" 2>"$sandbox/error"
+check 'an alias of the FLM model does not count as another owner of its weights' test $status -eq 0
+check 'the aliased FLM registration is deleted' test "$deleted" = Old-FLM
+check 'the aliased FLM weights are removed' test ! -e "$FLM_MODEL_PATH/models/Old"
+check 'the alias goes with its FLM model' test "$alias_removed" = kabosu
+reset_fixture
+set alias_row true
+set shared true
+delete --yes Old-FLM >"$sandbox/output" 2>"$sandbox/error"
+check 'a registration sharing the weights still protects them beside an alias' test $status -eq 1
+check 'shared and aliased FLM weights are kept' test -f "$FLM_MODEL_PATH/models/Old/model.q4nx"
 reset_fixture
 mv "$FLM_MODEL_PATH/models/Old" "$sandbox/outside"
 ln -s "$sandbox/outside" "$FLM_MODEL_PATH/models/Old"

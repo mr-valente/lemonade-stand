@@ -85,16 +85,41 @@ function __delete_inventory
     __delete_api GET '/api/v1/models?show_all=true' '' 120
 end
 
-function __delete_alias_targets --argument-names aliases
+function __delete_alias_targets --argument-names aliases inventory
     # Emit "alias<TAB>ultimate target". Lemonade lets an alias point at another
     # alias, so follow the chain: a two-hop alias is orphaned by the delete just
     # as surely as a direct one. The bounded walk also terminates on a cycle,
     # which the server prunes on load but may still hold in memory.
-    printf '%s\n' "$aliases" | jq -r '
-        [.aliases[]? | select((.alias | type) == "string" and (.target | type) == "string")] as $pairs
+    #
+    # Since 2026.49 the inventory lists a registration under its bare name, while
+    # aliases.json keeps the `user.` prefix the server also resolves it by. A
+    # `user.X` target is reported as the listed custom model X, unless a model is
+    # listed as `user.X` itself (a registration a built-in of the same name shadows).
+    printf '%s\n' "$inventory" | jq -e '(.data | type) == "array"' >/dev/null 2>&1
+    or set inventory '{"data":[]}'
+    printf '%s\n' "$aliases" | jq -e '.' >/dev/null 2>&1
+    or set aliases '{"aliases":[]}'
+    printf '%s\n' "$inventory" | jq -r --argjson aliases "$aliases" '
+        [.data[]?.id] as $ids
+        | [.data[]? | select(any(.labels[]?; . == "custom")) | .id] as $custom
+        | [$aliases.aliases[]? | select((.alias | type) == "string" and (.target | type) == "string")] as $pairs
         | ($pairs | map({key: .alias, value: .target}) | from_entries) as $map
         | $pairs[]
-        | [.alias, (reduce range(0; 16) as $i (.target; ($map[.] // .)))] | @tsv' 2>/dev/null
+        | (reduce range(0; 16) as $i (.target; ($map[.] // .))) as $target
+        | ($target | ltrimstr("user.")) as $bare
+        | (if $bare != $target and (any($ids[]; . == $target) | not) and any($custom[]; . == $bare)
+           then $bare else $target end) as $listed
+        | [.alias, $listed] | @tsv' 2>/dev/null
+end
+
+# Lemonade lists an alias of a built-in model as a model row of its own, with the
+# target's checkpoint and download state. That row is a name, not a
+# registration, so it must not count as another owner of the weights.
+function __delete_without_alias_rows --argument-names inventory aliases
+    printf '%s\n' "$inventory" | jq -c --argjson aliases "$aliases" '
+        [$aliases.aliases[]?.alias | strings] as $names
+        | .data |= map(select(.id as $id | any($names[]; . == $id) | not))' 2>/dev/null
+    or printf '%s\n' "$inventory"
 end
 
 function __delete_remove_alias --argument-names alias
@@ -357,9 +382,12 @@ function __delete_remove_cache_dir --argument-names repo_path
 end
 
 function __delete_keep_paths --argument-names inventory
+    # A registration keeps its files even while it reports downloaded=false.
+    # Older servers list one as user.<name>; 2026.49 and later list the bare
+    # name and label it "custom".
     set -l model_names (printf '%s\n' "$inventory" | jq -r '
         .data[]?
-        | select(.downloaded == true or (.id | startswith("user.")))
+        | select(.downloaded == true or (.id | startswith("user.")) or any(.labels[]?; . == "custom"))
         | .id' 2>/dev/null)
     for model_name in $model_names
         __delete_model_files "$model_name" | while read -l record
@@ -552,16 +580,18 @@ function delete --description 'Delete Lemonade models and clean their filesystem
     if test $status -ne 0
         set aliases '{"aliases":[]}'
     end
-    set -l alias_targets (__delete_alias_targets "$aliases")
+    set inventory (__delete_without_alias_rows "$inventory" "$aliases")
+    set -l alias_targets (__delete_alias_targets "$aliases" "$inventory")
 
     # A target that names no model is matched against the cache directory, so a
     # repository an earlier delete left behind can still be named directly. Only
     # models that actually hold files are allowed to keep a directory alive: a
     # built-in whose registration survives its deletion with downloaded=false is
-    # exactly the case that strands one.
+    # exactly the case that strands one. A registration (user.<name>, or labelled
+    # "custom" since 2026.49) keeps its directory either way.
     set -l cache_dir (__delete_cache_dir)
     set -l live_cache_names (__delete_used_cache_names (printf '%s\n' "$inventory" | jq -c \
-        '.data |= map(select(.downloaded == true or (.id | startswith("user."))))' 2>/dev/null))
+        '.data |= map(select(.downloaded == true or (.id | startswith("user.")) or any(.labels[]?; . == "custom")))' 2>/dev/null))
 
     for model_name in $requested
         set -l alias_target (printf '%s\n' "$aliases" | jq -r --arg alias "$model_name" \
@@ -575,6 +605,19 @@ function delete --description 'Delete Lemonade models and clean their filesystem
 
         set -l model_json (printf '%s\n' "$inventory" | jq -c --arg model "$model_name" \
             '[.data[]? | select(.id == $model)][0] // empty' 2>/dev/null)
+        # Since 2026.49 a registration is listed under its bare name, though the
+        # server still answers to user.<name>, the name pull and aliases use.
+        if test -z "$model_json"; and string match -qr '^user\..' -- "$model_name"
+            set -l bare (string replace -r '^user\.' '' -- "$model_name")
+            set -l listed (printf '%s\n' "$inventory" | jq -c --arg model "$bare" \
+                '[.data[]? | select(.id == $model and any(.labels[]?; . == "custom"))][0] // empty' 2>/dev/null)
+            if test -n "$listed"
+                set model_json $listed
+                set model_name $bare
+            end
+        end
+        # The same model named twice, for example as user.X and X, is one delete.
+        contains -- "$model_name" $model_names; and continue
         # Resolve native FLM tags and leftover model directories, including
         # outdated models whose Lemonade downloaded flag is false.
         set -l flm_entry
@@ -828,6 +871,7 @@ function delete --description 'Delete Lemonade models and clean their filesystem
         if test $status -ne 0
             echo "Warning: could not refresh inventory; skipped direct filesystem cleanup." >&2
         else
+            set remaining (__delete_without_alias_rows "$remaining" "$aliases")
             set -l excluded_ids $successful
             for alias_record in $alias_targets
                 set -l alias_parts (string split \t -- "$alias_record")
@@ -913,6 +957,8 @@ function delete --description 'Delete Lemonade models and clean their filesystem
             echo "Error: could not refresh inventory; FLM cleanup skipped." >&2
             set -a failed 'FLM cleanup'
         else
+            # An alias whose removal failed still shows up as a row of its own.
+            set remaining (__delete_without_alias_rows "$remaining" "$aliases")
             for record in $flm_records
                 set -l parts (string split \t -- "$record")
                 contains -- "$parts[1]" $failed; and continue

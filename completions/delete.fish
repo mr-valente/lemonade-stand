@@ -80,7 +80,7 @@ function __delete_completion_targets
 
     for entry in (printf '%s\n' "$models" | jq -r '
             .data[]?
-            | select((.downloaded == true or (.id | startswith("user.")))
+            | select((.downloaded == true or (.id | startswith("user.")) or any(.labels[]?; . == "custom"))
                      and (.id | startswith("extra.") | not)
                      and .recipe != "cloud")
             | [.id, ((.recipe // "model") + if .downloaded then ", downloaded" else ", registered" end)]
@@ -126,7 +126,7 @@ function __delete_completion_targets
     or return
     set -l claimed (printf '%s\n' "$models" | jq -r '
         .data[]?
-        | select(.downloaded == true or (.id | startswith("user.")))
+        | select(.downloaded == true or (.id | startswith("user.")) or any(.labels[]?; . == "custom"))
         | ((.registry_source // "") | if . == "" then (.source // "") else . end) as $source
         | select($source == "huggingface" or $source == "modelscope")
         | (if ((.checkpoints // {}) | length) > 0

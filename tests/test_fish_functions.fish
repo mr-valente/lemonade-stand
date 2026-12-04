@@ -609,6 +609,84 @@ set registry_stale false
 
 rm -rf -- "$registry_sandbox"
 
+# --- 2026.49 naming --------------------------------------------------------
+
+# Since 2026.49 the inventory lists a registration under its bare name with a
+# "custom" label, while aliases.json keeps the `user.` prefix.
+set -l bare_sandbox (mktemp -d)
+set -g bare_storage "$bare_sandbox/hub"
+set -g bare_dir "$bare_storage/models--unsloth--Gemma"
+set -g bare_models '[
+  {"id":"Gemma","labels":["custom","chat"],"source":"huggingface","registry_source":"huggingface","checkpoints":{"main":"unsloth/Gemma:Gemma-Q4.gguf"},"recipe":"llamacpp","downloaded":true,"components":[]},
+  {"id":"Builtin-GGUF","labels":["chat"],"source":"huggingface","registry_source":"huggingface","checkpoints":{"main":"unsloth/Builtin:Builtin-Q4.gguf"},"recipe":"llamacpp","downloaded":true,"components":[]}
+]'
+set -g bare_aliases '{"aliases":[{"alias":"lime","target":"user.Gemma"},{"alias":"keep","target":"Builtin-GGUF"}]}'
+set -g bare_reads 0
+set -g bare_deleted
+set -g alias_deletes
+
+function __delete_inventory
+    set -g bare_reads (math $bare_reads + 1)
+    if test $bare_reads -eq 1
+        printf '{"data":%s}\n' $bare_models
+    else
+        printf '{"data":%s}\n' (printf '%s' $bare_models | jq -c 'map(select(.id != "Gemma"))')
+    end
+end
+
+function __delete_api --argument-names method path body timeout
+    switch "$method $path"
+        case 'GET /api/v1/health'
+            echo '{"status":"ok"}'
+        case 'GET /internal/aliases'
+            echo $bare_aliases
+        case 'GET /api/v1/models/Gemma/files?include_paths=true'
+            printf '{"files":[{"name":"Gemma-Q4.gguf","role":"main","path":"%s/snapshots/rev/Gemma-Q4.gguf","size_bytes":6}]}\n' $bare_dir
+        case 'GET /api/v1/system-info'
+            printf '{"model_storage":{"path":"%s"}}\n' $bare_storage
+        case 'GET /api/v1/downloads'
+            echo '[]'
+        case 'POST /api/v1/delete'
+            set -ga bare_deleted (printf '%s\n' "$body" | jq -r '.model_name')
+            echo '{"status":"success"}'
+        case 'DELETE /internal/aliases/*'
+            set -ga alias_deletes (string replace 'DELETE /internal/aliases/' '' -- "$method $path")
+            echo '{"status":"deleted"}'
+        case 'POST /internal/cleanup-cache'
+            echo '{"total_bytes":0,"orphaned_files":[]}'
+        case '*'
+            echo '{}'
+    end
+end
+
+function bare_delete
+    mkdir -p "$bare_dir/snapshots/rev"
+    printf gemma >"$bare_dir/snapshots/rev/Gemma-Q4.gguf"
+    set -g bare_reads 0
+    set -g bare_deleted
+    set -g alias_deletes
+    delete --yes $argv >/dev/null 2>"$bare_sandbox/error"
+end
+
+bare_delete user.Gemma
+assert_equal 0 $status 'user.<name> deletes a registration listed under its bare name'
+assert_equal Gemma "$bare_deleted" 'the delete is sent for the name the server lists'
+assert_equal lime "$alias_deletes" 'an alias whose target keeps the user. prefix goes with the model'
+assert_path_missing "$bare_dir" 'the registration still loses its repository cache'
+
+bare_delete Gemma
+assert_equal 0 $status 'the bare name deletes the registration too'
+assert_equal lime "$alias_deletes" 'deleting by bare name removes an alias that targets user.<name>'
+
+bare_delete user.Gemma Gemma
+assert_equal Gemma "$bare_deleted" 'one model named both ways is deleted once'
+
+bare_delete user.Builtin-GGUF
+assert_equal 1 $status 'user.<name> never resolves to a built-in of that name'
+assert_equal '' "$bare_deleted" 'a built-in is not deleted under a user. name'
+
+rm -rf -- "$bare_sandbox"
+
 fish --no-config "$repo_root/tests/test_mtp.fish"
 or set -g tests_failed (math $tests_failed + 1)
 fish --no-config "$repo_root/tests/test_flm_functions.fish"
