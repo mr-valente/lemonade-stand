@@ -25,7 +25,7 @@ need other hardware.
 | `llamacpp:cpu` | core, native | llama.cpp on the CPU alone | Any GGUF |
 | `llamacpp:nathanw`, `llamacpp:halobox` | guest, container | llama.cpp forks for Strix Halo | Any GGUF |
 | `llamacpp-hrx:hrx` | experimental, native | Early access to AMD's experimental HRX GPU backend for llama.cpp | 29 catalog GGUFs; chat only |
-| `loom:hrx` | experimental, native | AMD Loom, serving compiled model bundles on AMD's experimental HRX runtime | 52 catalog `-Loom` bundles, some with MTP and vision; not yet measured here |
+| `loom:hrx` | experimental, native | AMD Loom, serving compiled model bundles on AMD's experimental HRX runtime | 53 catalog `-Loom` bundles, some with MTP and vision; each installs the Loom SDK release it was built for |
 | `gufo:rocm`, `rocmfpx:rocm`, `halogen:rocm`, `ds4:rocm` | guest, container | Engines described in [Container backends](container-backends.md#the-backends) | Their own catalogs |
 | `flm:npu` | core, native | FastFlowLM, a runtime for the Ryzen AI NPU | 51 NPU model builds, each with its own context limit |
 | `vllm:rocm` | experimental, python | vLLM, a serving engine built for batched requests | FP16 safetensors checkpoints |
@@ -44,13 +44,18 @@ need other hardware.
   not share ROCm's multi-process bug.
 - **`llamacpp:nathanw` when prompts are long and answers short.** It read long
   prompts fastest of the llama.cpp builds and generated slower.
-- **`flm:npu` for small models you want off the GPU.** It is not fast, and large
-  models get a small context: FastFlowLM allows a 27B at most 8,192 tokens.
+- **`flm:npu` for small models you want off the GPU.** It is not fast, and
+  FastFlowLM sets each model's context limit: about 16K tokens for its Qwen3.8
+  27B since FLM 1.0.13, up from 8,192.
 - **`vllm:rocm` only to serve many requests at once.** For one request it was
   half the speed of llama.cpp; for 32 at once it delivered 6x the throughput.
 - **Skip for now:** `llamacpp:halobox` (no gain over built-in ROCm),
-  `llamacpp-hrx` (no MTP drafting in this release, so half the speed of ROCm
-  with a draft), and `ds4:rocm` unless you need a model only it has.
+  `llamacpp-hrx` (it drafts with MTP since 2026.47, but its bundle fails any
+  request that brings 512 or more new prompt tokens; `-ub 256` avoids that at
+  less than ROCm's speed), `loom:hrx` (as fast as Gufo at generating Qwen3.8-27B
+  and quicker at reading long prompts, but 3 to 7 times slower on images, with
+  `json_schema` not enforced and replies capped at 4,096 tokens, as measured on
+  2026.49), and `ds4:rocm` unless you need a model only it has.
 
 ### Measurements
 
@@ -73,8 +78,9 @@ of three 256-token replies; prompt columns are one run each.
 
 `llamacpp-hrx` cannot use a draft model yet. On the same file with no draft,
 `llamacpp:rocm` generated 11.9 tokens/s and HRX 11.4, so the two engines are
-level and the gap above is MTP drafting. FastFlowLM caps this model at 8,192
-tokens of context, so the 25K prompt does not apply.
+level and the gap above is MTP drafting. (HRX drafts with MTP since 2026.47.)
+FastFlowLM capped this model at 8,192 tokens of context then, so the 25K prompt
+did not apply.
 
 **Large models.** Different models, so compare within a model only.
 
@@ -163,7 +169,8 @@ Backend executables are added to `PATH` automatically in Fish, including FLM,
 llama.cpp, Whisper, Stable Diffusion, and installed ROCm utilities. The list
 refreshes at each prompt, so newly installed backends appear in an open shell.
 Among managed binaries, the configured backend takes precedence; existing system
-PATH entries retain their priority. Use `type -a llama-server` to see alternatives.
+PATH entries retain their priority. Loom keeps one directory per SDK release, and
+the newest is the one on PATH. Use `type -a llama-server` to see alternatives.
 
 ```fish
 backend-path --list       # refresh and show the added directories
