@@ -49,6 +49,21 @@ if test -s "$sandbox/error"
     cat "$sandbox/error" >&2
     set failed 1
 end
+# Since 2026.50 each Loom SDK release has its own directory under loom/releases.
+mkdir -p "$LEMONADE_BACKEND_DIR/loom/releases/v0.3.0" "$LEMONADE_BACKEND_DIR/loom/releases/v0.2.0"
+printf v0.3.0 >"$LEMONADE_BACKEND_DIR/loom/releases/v0.3.0/version.txt"
+printf v0.2.0 >"$LEMONADE_BACKEND_DIR/loom/releases/v0.2.0/version.txt"
+versions >"$sandbox/output" 2>"$sandbox/error"
+for pattern in 'loom/releases/v0.3.0\n +source: .*/loom/releases/v0.3.0/version.txt\n +v0.3.0' 'loom/releases/v0.2.0\n'
+    if not string match -qr "$pattern" -- (cat "$sandbox/output" | string collect)
+        echo "FAIL: missing $pattern" >&2
+        set failed 1
+    end
+end
+if string match -q '*loom/releases: directory present*' -- (cat "$sandbox/output")
+    echo 'FAIL: Loom releases must be reported by their own markers.' >&2
+    set failed 1
+end
 rm -rf -- "$sandbox"
 test "$failed" -eq 0; or exit 1
 echo 'All version inventory tests passed.'

@@ -48,6 +48,16 @@ function backend-path --description 'Refresh PATH for installed Lemonade backend
         end
         for backend in "$recipe"/*
             string match -qr '\.(old|staging)$' -- "$backend"; and continue
+            # Since 2026.50 Lemonade installs each Loom SDK release in its own
+            # directory under loom/releases; the newest one goes on PATH.
+            if test (builtin path basename "$recipe")/(builtin path basename "$backend") = loom/releases
+                set -l releases
+                for release in "$backend"/*
+                    test -d "$release"; and set -a releases "$release"
+                end
+                test (count $releases) -gt 0; and set -a directories (printf '%s\n' $releases | sort -V | tail -n 1)
+                continue
+            end
             set -a directories "$backend" "$backend/bin"
         end
     end

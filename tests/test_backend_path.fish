@@ -62,6 +62,20 @@ if contains -- "$LEMONADE_BACKEND_DIR/llamacpp/nathanw" $PATH
     echo 'FAIL: a container backend holds only an image pin and must stay off PATH.' >&2
     set failures (math $failures + 1)
 end
+for release in v0.2.0 v0.10.0 v0.3.0
+    mkdir -p "$LEMONADE_BACKEND_DIR/loom/releases/$release"
+    printf '#!/bin/sh\nexit 0\n' >"$LEMONADE_BACKEND_DIR/loom/releases/$release/loom-serve"
+    chmod +x "$LEMONADE_BACKEND_DIR/loom/releases/$release/loom-serve"
+end
+backend-path
+if test (command -s loom-serve) != "$LEMONADE_BACKEND_DIR/loom/releases/v0.10.0/loom-serve"
+    echo 'FAIL: the newest Loom SDK release must be the one on PATH.' >&2
+    set failures (math $failures + 1)
+end
+if contains -- "$LEMONADE_BACKEND_DIR/loom/releases" $PATH
+    echo 'FAIL: the Loom releases directory itself holds nothing to run.' >&2
+    set failures (math $failures + 1)
+end
 source "$repo/functions/rocm-info.fish"
 printf '7.14.0\n' >"$LEMONADE_BACKEND_DIR/therock-wheels/gfx1151-7.14.0/version.txt"
 rocm-info >"$sandbox/rocm-output" 2>"$sandbox/error"

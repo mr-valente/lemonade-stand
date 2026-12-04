@@ -71,6 +71,18 @@ function versions --description 'Inventory Lemonade backend packages and ROCm ru
                 set found true
             end
             if test "$found" = false
+                # Since 2026.50 Lemonade installs each Loom SDK release in its
+                # own directory under loom/releases, each with its own marker.
+                for release in "$directory"/*
+                    test -s "$release/version.txt"; or continue
+                    printf '  %s/%s\n    source: %s\n' "$label" (builtin path basename "$release") "$release/version.txt"
+                    while read -l line
+                        test -n "$line"; and printf '    %s\n' "$line"
+                    end <"$release/version.txt"
+                    set found true
+                end
+            end
+            if test "$found" = false
                 printf '  %s: directory present; version unknown (no marker)\n    %s\n' "$label" "$directory"
             end
         end
