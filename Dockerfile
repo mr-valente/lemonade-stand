@@ -35,6 +35,9 @@ RUN pacman -Syu --noconfirm && \
         # For the nputop utility
         python-textual \
         python-rich \
+        # For Zest, the upscaling page
+        python-pillow \
+        python-numpy \
     && yes | pacman -Scc
 
 FROM base AS build
@@ -92,9 +95,11 @@ COPY entrypoint.sh /opt/bin/lemonade-entrypoint
 COPY utils/nputop.py /opt/nputop.py
 COPY utils/docker-wrapper.sh /usr/local/bin/docker
 COPY utils/preflight.sh /usr/local/bin/preflight
-RUN chmod +x /opt/bin/lemonade-entrypoint /opt/nputop.py \
+COPY zest/ /opt/zest/
+RUN chmod +x /opt/bin/lemonade-entrypoint /opt/nputop.py /opt/zest/zest.py \
         /usr/local/bin/docker /usr/local/bin/preflight && \
-    ln -s /opt/nputop.py /usr/local/bin/nputop
+    ln -s /opt/nputop.py /usr/local/bin/nputop && \
+    ln -s /opt/zest/zest.py /usr/local/bin/zest
 
 # Update PCI IDs
 RUN update-pciids

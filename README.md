@@ -13,6 +13,7 @@ Lemonade ships with a desktop GUI, but this image is for users who prefer to run
 - **Server-first, no desktop GUI** — Designed for headless deployment with Docker.
 - **Built from source** — Lemonade Server is compiled inside the image, always up to date.
 - **Built-in browser Web UI** — Served from the Lemonade HTTP port.
+- **Zest, an upscaling page** — Upscale your own images on port 13306: it picks the model that suits each image, compares models side by side, can redraw the faces and other small things that were too small to upscale, and can redraw a soft scan or a tiny photo in focus, going by what you tell it about the picture. See [Zest](docs/zest.md).
 - **AMD hardware acceleration** — ROCm and Vulkan for discrete/integrated GPUs, and XRT + AMDXDNA for NPU inference.
 - **Container backends** — Lemonade's Strix Halo engines (Gufo, Halogen, ROCm FPX, DwarfStar4 and two llama.cpp forks) run on the host's Docker daemon, with a `preflight` check, GPU group alignment, and cleanup built in.
 - **Fish shell + Starship prompt** — A polished terminal environment for interactive model management.
@@ -63,7 +64,8 @@ the [setup reference](docs/setup.md).
 docker compose up -d
 ```
 
-Open the Web UI at `http://localhost:13305`, or connect to the shell:
+Open the Web UI at `http://localhost:13305` and the [upscaling page](docs/zest.md)
+at `http://localhost:13306`, or connect to the shell:
 
 ```bash
 docker exec -it lemonade-stand fish
@@ -125,6 +127,7 @@ These commands are available in the container's Fish shell:
 | `unload <model>` | Unload a model. `unload --all` unloads everything. |
 | `update <model> [model...]` | Update models in place. Also `--all`, `--check`, `--prune`. |
 | `delete <target> [target...]` | Delete models or leftover cache directories, and clean up after them. |
+| `zest --analyze <image>` | Show what the [upscaling page](docs/zest.md) measures in an image to choose a model for it. |
 
 ## Documentation
 
@@ -134,6 +137,7 @@ These commands are available in the container's Fish shell:
 | [Backends](docs/backends.md) | Installing backends, declaring them in `config.json`, and inspecting versions and ROCm. |
 | [Container backends](docs/container-backends.md) | What each one is for, how they run here, and troubleshooting. |
 | [Managing models](docs/models.md) | `pull`, `fastpull`, `load`, `update`, `delete`, model sets, and manual registrations. |
+| [Zest](docs/zest.md) | The image upscaling page: using it, how it chooses a model, settings, and limits. |
 
 ## License
 

@@ -11,6 +11,7 @@ Lemonade ships with a desktop GUI, but this image is for users who prefer to run
 
 - [Lemonade Server](https://github.com/lemonade-sdk/lemonade) built from source
 - Lemonade Linux browser Web UI served from the HTTP port
+- Zest, a page on port 13306 for upscaling your own images: it picks the upscaling model that suits each image and compares models side by side
 - ROCm, Vulkan, and XRT/AMDXDNA backends for AMD GPUs, APUs, and NPUs
 - Lemonade's container backends for Strix Halo (Gufo, Halogen, ROCm FPX, DwarfStar4, and two llama.cpp forks), run on the host's Docker daemon with a `preflight` check
 - Fish shell with Starship prompt and enhanced `pull`/`load`/`unload`/`update`/`delete` commands with live tab completion
@@ -85,6 +86,7 @@ docker exec -it lemonade-stand fish
 | `/var/run/docker.sock` | The host's Docker daemon, for container backends. |
 
 Server settings live in `config.json` (`lemonade config set key=value`).
-`LEMONADE_HOST` and `LEMONADE_PORT` override its address and port.
+`LEMONADE_HOST` and `LEMONADE_PORT` override its address and port. `ZEST_PORT`
+moves the upscaling page, and `ZEST_PORT=off` leaves it out.
 
 For full documentation, configuration reference, and examples, see the [GitHub repository](https://github.com/mr-valente/lemonade-stand).

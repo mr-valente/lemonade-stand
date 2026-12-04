@@ -27,6 +27,19 @@ fi
 if [[ ${1##*/} == lemond ]]; then
     if [[ -n ${LEMONADE_PORT:-} ]]; then set -- "$@" --port "$LEMONADE_PORT"; fi
     if [[ -n ${LEMONADE_HOST:-} ]]; then set -- "$@" --host "$LEMONADE_HOST"; fi
+
+    # Zest, the upscaling page, runs beside the server and is restarted if it
+    # ever exits, unless it could not start at all (status 78: its port is
+    # taken). ZEST_PORT=off leaves it out.
+    case ${ZEST_PORT:-13306} in
+        0 | off | no | false) ;;
+        *) (while true; do
+            zest && status=0 || status=$?
+            if [[ $status == 78 ]]; then break; fi
+            echo "zest: exited with status $status; restarting in 5 seconds"
+            sleep 5
+        done) & ;;
+    esac
 fi
 
 exec "$@"

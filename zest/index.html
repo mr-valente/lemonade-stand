@@ -1,0 +1,1158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zest</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8D%8B%3C/text%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f6f5f0; --panel: #ffffff; --line: #dedcd3; --text: #1d1c18; --dim: #6b6a63;
+  --accent: #8a6a00; --accent-bg: #f7d94c; --accent-text: #2a2200; --bad: #b3261e; --ok: #2e7d32;
+  --viewer: #e9e8e1; --check: #dcdad1; --soft: #f1efe6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161613; --panel: #1f1f1b; --line: #34332d; --text: #ecebe4; --dim: #9c9a90;
+    --accent: #f2d24b; --accent-bg: #f2d24b; --accent-text: #221c00; --bad: #ff8a80; --ok: #81c784;
+    --viewer: #10100e; --check: #1b1b18; --soft: #26251f;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text);
+  display: flex; flex-direction: column; }
+[hidden] { display: none !important; }
+button, select, input { font: inherit; color: inherit; }
+button, select { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button:hover:not(:disabled), select:hover { border-color: var(--dim); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent-bg); color: var(--accent-text); border-color: transparent; font-weight: 600; }
+button.on { background: var(--accent-bg); color: var(--accent-text); border-color: transparent; }
+button.plain { border: none; background: none; padding: 2px 6px; color: var(--dim); }
+button.plain:hover:not(:disabled) { color: var(--text); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--panel); color: var(--text); }
+.spin { display: inline-block; width: 11px; height: 11px; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor;
+  border-radius: 50%; animation: spin .8s linear infinite; flex: none; vertical-align: -1px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+header { display: flex; align-items: center; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { font-size: 17px; margin: 0; white-space: nowrap; }
+header .tag { color: var(--dim); white-space: nowrap; }
+#pill { margin-left: auto; display: inline-flex; align-items: center; gap: 8px; border-radius: 999px; padding: 3px 12px; min-width: 0; max-width: 46vw; font-size: 13px; }
+#pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#status { color: var(--dim); font-size: 13px; display: flex; align-items: center; gap: 6px; min-width: 0; }
+#pill[hidden] + #status { margin-left: auto; }
+#status i { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); flex: none; }
+#status.bad i { background: var(--bad); }
+#status span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#offline { background: var(--bad); color: #fff; padding: 7px 16px; font-weight: 600; }
+@media (prefers-color-scheme: dark) { #offline, #toast.bad { color: #2a0b08; } }
+
+main { flex: 1; display: grid; grid-template-columns: 290px minmax(0, 1fr); min-height: 0; }
+main > aside { border-right: 1px solid var(--line); background: var(--panel); padding: 14px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+#drop { border: 2px dashed var(--line); border-radius: 10px; padding: 22px 12px; text-align: center; color: var(--dim); cursor: pointer; position: relative; overflow: hidden; }
+#drop:hover, body.dragging #drop { border-color: var(--accent); color: var(--text); }
+#drop strong { display: block; color: var(--text); font-size: 15px; margin-bottom: 2px; }
+#drop.busy { border-style: solid; border-color: var(--accent); color: var(--text); cursor: progress; }
+#drop b { position: absolute; left: 0; bottom: 0; height: 4px; background: var(--accent-bg); transition: width .2s; }
+.field label { display: block; font-weight: 600; margin-bottom: 4px; }
+.field select { width: 100%; }
+.hint { color: var(--dim); font-size: 12.5px; margin: 6px 0 0; }
+main > aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); margin: 4px 0 -6px; }
+#jobs { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+#jobs li { display: grid; grid-template-columns: 48px 1fr auto; gap: 9px; align-items: center; padding: 6px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+#jobs li:hover { background: var(--bg); }
+#jobs li.current { border-color: var(--accent); background: var(--bg); }
+#jobs img { width: 48px; height: 48px; object-fit: cover; border-radius: 5px; background: var(--check); }
+#jobs .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#jobs .sub { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#jobs .sub.bad { color: var(--bad); }
+#jobs button { border: none; background: none; color: var(--dim); padding: 4px 7px; font-size: 16px; line-height: 1; }
+#jobs button:hover { color: var(--bad); }
+.meter { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: 4px; position: relative; }
+.meter b { display: block; height: 100%; background: var(--accent-bg); transition: width .4s; }
+.meter.unknown b { width: 30% !important; position: absolute; animation: slide 1.4s ease-in-out infinite; }
+@keyframes slide { 0% { left: -30%; } 100% { left: 100%; } }
+
+#work { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+#empty { margin: auto; max-width: 460px; text-align: center; color: var(--dim); padding: 24px; }
+#empty h2 { color: var(--text); font-size: 20px; margin: 0 0 8px; }
+#panel { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+#title { font-weight: 600; }
+#facts, #verdict { color: var(--dim); font-size: 13px; }
+.spacer { flex: 1; }
+.rowname { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim); }
+
+#results { display: flex; flex-wrap: wrap; gap: 6px; }
+.res { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); overflow: hidden; }
+.res button { border: none; border-radius: 0; background: none; }
+.res .pick { display: inline-flex; align-items: center; gap: 7px; padding: 5px 10px; text-align: left; }
+.res .pick small { color: var(--dim); font-size: 12px; }
+.res .rm { padding: 0 7px; color: var(--dim); border-left: 1px solid var(--line); font-size: 15px; line-height: 1; }
+.res .rm:hover { color: var(--bad); }
+.res.run { border-style: dashed; }
+.res.run .pick { color: var(--dim); }
+.res.run:hover .pick { color: var(--text); }
+.res.shown { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.res.shown .pick { font-weight: 600; }
+.res.left { border-color: var(--dim); }
+.res.error .pick small, .res.cancelled .pick small { color: var(--bad); }
+.res .star { color: var(--accent); }
+.res .side { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
+
+.pop { position: relative; }
+.popbox { display: none; position: absolute; top: calc(100% + 6px); z-index: 6; width: 330px; max-width: calc(100vw - 24px); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; padding: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.25); flex-direction: column; gap: 11px; }
+.popbox.open { display: flex; overflow-y: auto; overscroll-behavior: contain; }
+/* A tall panel scrolls, and what starts the work stays in reach under it. */
+.popbox > button.primary { position: sticky; bottom: 0; flex: none; box-shadow: 0 14px 0 var(--panel), 0 -10px 8px -2px var(--panel); }
+.popbox.right { right: 0; }
+.popbox p { margin: 0; }
+.popbox .lead { font-size: 13px; }
+.popbox h3 { margin: 0; font-size: 13px; }
+.popbox label.line { display: grid; grid-template-columns: 84px 1fr; align-items: center; gap: 8px; color: var(--dim); }
+.popbox label.line select { min-width: 0; width: 100%; color: var(--text); }
+.popbox .choice { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: start; cursor: pointer; }
+.popbox .choice input { margin-top: 3px; accent-color: var(--accent-bg); }
+.popbox .choice small { grid-column: 2; color: var(--dim); font-size: 12.5px; }
+.popbox input[type=range] { width: 100%; accent-color: var(--accent-bg); }
+.popbox dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; align-items: baseline; font-size: 13px; }
+.popbox dd { margin: 0; color: var(--dim); }
+.popbox h3 label { color: var(--text); }
+.popbox h3 small { font-weight: normal; color: var(--dim); margin-left: 4px; }
+.popbox textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; padding: 6px 8px; resize: vertical; min-height: 58px; max-height: 180px;
+  font: inherit; font-size: 13px; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.popbox textarea:focus-visible { outline: 2px solid var(--accent-bg); outline-offset: 1px; }
+.seg { display: inline-flex; }
+.seg button { border-radius: 0; margin-left: -1px; }
+.seg button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.seg button:last-child { border-radius: 0 6px 6px 0; }
+.row label { display: inline-flex; align-items: center; gap: 6px; color: var(--dim); }
+.row label select { max-width: 230px; color: var(--text); }
+#mixbox { display: none; align-items: center; gap: 6px; }
+#mixbox input { width: 150px; accent-color: var(--accent-bg); }
+#mixlabel { color: var(--dim); font-size: 13px; }
+
+#body { flex: 1; display: flex; min-height: 0; }
+#viewer { flex: 1; min-width: 0; position: relative; overflow: hidden; background: var(--viewer); touch-action: none; cursor: grab; min-height: 200px; user-select: none; }
+#viewer.panning { cursor: grabbing; }
+.pane { position: absolute; top: 0; bottom: 0; overflow: hidden; }
+.stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+.stage.clear { background: repeating-conic-gradient(var(--check) 0 25%, transparent 0 50%) 0 0 / 24px 24px; }
+.stage img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; -webkit-user-drag: none; }
+#viewer.crisp .stage img.result { image-rendering: pixelated; }
+#viewer.side #paneR { border-left: 2px solid var(--panel); }
+#divider { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.45); cursor: ew-resize; }
+#divider::before { content: ""; position: absolute; inset: 0 -14px; }
+#divider::after { content: "◂ ▸"; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: #fff; color: #222;
+  border-radius: 999px; padding: 3px 8px; font-size: 12px; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+.badge { position: absolute; top: 10px; padding: 3px 9px; border: none; border-radius: 6px; background: rgba(0,0,0,.62); color: #fff; font-size: 12.5px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#badgeR { pointer-events: none; }
+#badgeL { cursor: pointer; }
+#badgeL:hover:not(:disabled), #badgeL.held { background: rgba(0,0,0,.85); }
+#loading { position: absolute; right: 12px; bottom: 12px; padding: 5px 12px; border-radius: 999px; background: rgba(0,0,0,.72);
+  color: #fff; font-size: 12.5px; pointer-events: none; display: none; white-space: nowrap; align-items: center; gap: 7px; }
+#loading.failed { background: var(--bad); cursor: pointer; pointer-events: auto; }
+#loading.failed .spin { display: none; }
+#wait { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; text-align: center; color: var(--dim); padding: 20px; pointer-events: none; }
+#marks { pointer-events: none; }
+.mark { position: absolute; border: 1.5px solid rgba(255,255,255,.9); border-radius: 4px; box-shadow: 0 0 0 1px rgba(0,0,0,.55), inset 0 0 0 1px rgba(0,0,0,.35); }
+.mark.waiting { border-style: dashed; opacity: .55; }
+.mark.left, .mark.failed { border-style: dotted; opacity: .7; }
+.mark.redrawn { border-color: #7ddc84; }
+.mark.off { border-color: #ffb0a8; border-style: dashed; }
+.mark.checking, .mark.drawing { border-color: #f7d94c; border-width: 2.5px; animation: pulse 1.1s ease-in-out infinite; }
+.mark.hot { border-color: #f7d94c; border-width: 2.5px; opacity: 1; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 1px rgba(0,0,0,.55), 0 0 0 6px rgba(247,217,76,.35); } }
+.mark span { position: absolute; left: -1px; bottom: calc(100% + 3px); background: rgba(0,0,0,.78); color: #fff; font-size: 11.5px; padding: 1px 6px; border-radius: 4px; white-space: nowrap; display: none; }
+.mark.checking span, .mark.drawing span, .mark.hot span { display: block; }
+
+#doing { position: absolute; left: 12px; bottom: 12px; width: min(370px, calc(100% - 24px)); background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 11px 13px; box-shadow: 0 6px 20px rgba(0,0,0,.28); cursor: default; display: none; }
+#doing.centre { left: 50%; bottom: auto; top: 50%; transform: translate(-50%, -50%); }
+#doing h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+#doing .stage-text { margin: 2px 0 0; color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#doing .meter { height: 6px; border-radius: 3px; margin: 9px 0 7px; }
+#doing .foot { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--dim); }
+#doing .foot button { margin-left: auto; padding: 3px 10px; }
+#doing .note { margin: 7px 0 0; font-size: 12.5px; color: var(--dim); }
+
+#things { width: 300px; flex: none; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+#things header { display: block; padding: 11px 13px 9px; border-bottom: 1px solid var(--line); }
+#things h3 { margin: 0; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+#things .how { margin: 3px 0 0; font-size: 12.5px; color: var(--dim); }
+#things .scene { max-height: 5.8em; overflow-y: auto; }
+#things .scene b { font-weight: 600; color: var(--text); }
+#things .outl { display: flex; align-items: center; gap: 7px; margin-top: 8px; font-size: 13px; cursor: pointer; }
+#things .outl input { accent-color: var(--accent-bg); }
+#thinglist { list-style: none; margin: 0; padding: 6px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+#thinglist li { display: grid; grid-template-columns: 46px 1fr auto; gap: 9px; align-items: center; padding: 5px 6px; border-radius: 8px; cursor: pointer; }
+#thinglist li:hover, #thinglist li.hot { background: var(--soft); }
+#thinglist .crop { width: 46px; height: 46px; border-radius: 5px; background-color: var(--check); background-repeat: no-repeat; }
+#thinglist .what { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#thinglist .is { font-size: 12.5px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+#thinglist .is.good { color: var(--ok); }
+#thinglist .is.bad { color: var(--bad); }
+#thinglist .act { display: flex; align-items: center; gap: 4px; }
+#thinglist .act button { padding: 3px 8px; font-size: 12.5px; }
+#thinglist .plainlist { display: block; cursor: default; padding: 6px 8px; }
+#thinglist .plainlist:hover { background: none; }
+.switch { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--line); border: none; padding: 0; flex: none; transition: background .15s; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.4); transition: left .15s; }
+.switch[aria-checked=true] { background: var(--ok); }
+.switch[aria-checked=true]::after { left: 16px; }
+#things footer { padding: 9px 13px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--dim); }
+
+#toast { position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%); padding: 9px 16px; border-radius: 8px; max-width: min(90vw, 620px); display: none; z-index: 10;
+  box-shadow: 0 6px 20px rgba(0,0,0,.3); cursor: pointer; }
+#toast.bad { background: var(--bad); color: #fff; }
+#toast.good { background: var(--panel); color: var(--text); border: 1px solid var(--ok); }
+@media (max-width: 900px) {
+  #body { flex-direction: column; overflow-y: auto; }
+  #things { width: auto; border-left: none; border-top: 1px solid var(--line); max-height: 46vh; }
+  #viewer { min-height: 54vh; }
+}
+@media (max-width: 760px) {
+  main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; overflow-y: auto; }
+  main > aside { border-right: none; border-bottom: 1px solid var(--line); overflow: visible; min-width: 0; }
+  #drop { padding: 14px 12px; }
+  #jobs { flex-direction: row; overflow-x: auto; }
+  #jobs li { min-width: 210px; flex: none; }
+  .row label select { max-width: 150px; }
+  #viewer { min-height: 62vh; }
+  header .tag, #status span { display: none; }
+  #pill { max-width: 60vw; }
+  #modeside, #helpwrap { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>🍋 Zest</h1><span class="tag">image upscaling on Lemonade</span>
+  <button id="pill" hidden title="Show the image being worked on"><i class="spin"></i><span></span></button>
+  <div id="status"><i></i><span></span></div>
+</header>
+<div id="offline" role="alert" hidden>Lost contact with the Zest server. Trying again…</div>
+<main>
+  <aside>
+    <div id="drop" role="button" tabindex="0"><strong>Drop an image here</strong><span>or click to choose one. Pasting works too.</span><b style="width:0"></b></div>
+    <input id="file" type="file" accept="image/*" multiple hidden>
+    <div class="field">
+      <label for="model">Model for new images</label>
+      <select id="model"></select>
+      <p class="hint" id="modelhint"></p>
+    </div>
+    <h2 id="jobshead" hidden>Images</h2>
+    <ul id="jobs"></ul>
+    <p class="hint" id="keep"></p>
+  </aside>
+  <section id="work">
+    <div id="empty">
+      <h2>Upscale an image</h2>
+      <p>Drop in a photo or illustration. Zest checks it for compression damage and noise, picks the model that suits it, and shows the result beside the original. You can run the other models too and compare them, and have small things the upscale got wrong redrawn.</p>
+    </div>
+    <div id="panel" hidden>
+      <div class="row">
+        <span id="title"></span><span id="facts"></span>
+        <span class="spacer"></span><span id="verdict"></span>
+      </div>
+      <div class="row">
+        <span class="rowname">Results</span>
+        <div id="results"></div>
+        <button id="runall" title="Run every model on this image, to compare them">Run all models</button>
+        <div class="pop">
+          <button id="details" title="Find the small things the upscale got wrong and redraw them">Restore details…</button>
+          <div id="dopts" class="popbox">
+            <p class="lead">An upscale turns very small things to mush: faces, animals, wheels, lettering. This finds them and has a second model redraw them. The rest stays as it is, so on a small or soft photo they stand out; use Sharpen for those.</p>
+            <p id="dproblem" class="hint" style="color:var(--bad); margin:0" hidden></p>
+            <label class="line">Work on <select id="dbase"></select></label>
+            <div>
+              <h3>What to redraw</h3>
+              <label class="choice" style="margin-top:6px"><input type="radio" name="dscope" value="wrong" checked><span>Only what went wrong</span>
+                <small>Each thing is checked first; what came out well is left exactly as it is. Looks the most natural.</small></label>
+              <label class="choice" style="margin-top:6px"><input type="radio" name="dscope" value="all"><span>Every small thing</span>
+                <small>No check. Crisper, but more of the picture is invented, and it can look pasted in.</small></label>
+            </div>
+            <div>
+              <h3>Redraws of each thing</h3>
+              <div class="seg" id="dtries" role="group" aria-label="Redraws of each thing" style="margin-top:6px"></div>
+              <p class="hint" style="margin-top:5px">Each comes out differently. The one closest to the original is kept.</p>
+            </div>
+            <div>
+              <h3>How much to change</h3>
+              <div class="seg" id="dstrength" role="group" aria-label="How much to change" style="margin-top:6px"></div>
+              <p class="hint" id="dstrengthhint" style="margin-top:5px"></p>
+            </div>
+            <div>
+              <h3><label for="dnotes">About this picture</label><small>optional</small></h3>
+              <textarea id="dnotes" rows="3" maxlength="600" placeholder="What you know that the picture is too blurry to show. For example: A family in Lisbon in 1975. The man seated second from the left was about sixty and wore glasses."></textarea>
+              <p class="hint" style="margin-top:5px">Told to the models, so that what they draw fits. They also read any writing in the picture.</p>
+            </div>
+            <label class="line" id="dpainterrow">Redrawn by <select id="dpainter"></select></label>
+            <p class="hint" id="dtime" style="margin:0"></p>
+            <button id="dgo" class="primary">Start</button>
+          </div>
+        </div>
+        <div class="pop">
+          <button id="sharpen" title="Redraw a soft or very small photo in focus, all of it">Sharpen…</button>
+          <div id="sopts" class="popbox">
+            <p class="lead">For a photo that is soft or very small: an old scan, one out of focus, a thumbnail. A second model redraws the whole picture in focus as one photograph, then any very small thing in it that still looks wrong. Shapes, shading and tone stay; the fine detail is new.</p>
+            <p id="ssoft" class="hint" style="margin:0; color:var(--text)"></p>
+            <p id="sproblem" class="hint" style="color:var(--bad); margin:0" hidden></p>
+            <label class="line">Work on <select id="sbase"></select></label>
+            <div>
+              <h3>Redraws of each part</h3>
+              <div class="seg" id="stries" role="group" aria-label="Redraws of each part" style="margin-top:6px"></div>
+              <p class="hint" style="margin-top:5px">Each comes out differently. The one closest to the original is kept.</p>
+            </div>
+            <div>
+              <h3>How much to change</h3>
+              <div class="seg" id="sstrength" role="group" aria-label="How much to change" style="margin-top:6px"></div>
+              <p class="hint" id="sstrengthhint" style="margin-top:5px"></p>
+            </div>
+            <div>
+              <h3><label for="snotes">About this picture</label><small>optional</small></h3>
+              <textarea id="snotes" rows="3" maxlength="600" placeholder="What you know that the picture is too blurry to show. For example: A family in Lisbon in 1975. The man seated second from the left was about sixty and wore glasses."></textarea>
+              <p class="hint" style="margin-top:5px">Told to the models, so that what they draw fits. They also read any writing in the picture.</p>
+            </div>
+            <label class="line" id="spainterrow">Redrawn by <select id="spainter"></select></label>
+            <p class="hint" id="stime" style="margin:0"></p>
+            <p class="hint" style="margin:0">The detail it adds is invented to fit, so a likeness can drift. Afterwards the whole-picture redraw and each thing have a switch to take the redraw out again.</p>
+            <button id="sgo" class="primary">Start</button>
+          </div>
+        </div>
+      </div>
+      <div class="row">
+        <label>Compare with <select id="left" title="What the result is shown against"></select></label>
+        <div class="seg" role="group" aria-label="How to compare">
+          <button id="modeslider" title="Drag a line across to wipe between the two">Slider</button>
+          <button id="modeside" title="The two next to each other, moving together">Side by side</button>
+          <button id="modeblend" title="Fade from one to the other, and download any blend">Blend</button>
+        </div>
+        <div id="mixbox"><input id="mix" type="range" min="0" max="100" value="50" aria-label="Share of the result"><span id="mixlabel"></span></div>
+        <span class="spacer"></span>
+        <div class="seg" role="group" aria-label="Zoom">
+          <button id="fit" title="Fit the image in the window (F)">Fit</button>
+          <button id="actual" title="One pixel of the result per screen pixel">100%</button>
+        </div>
+        <span id="zoom" class="hint" style="margin:0; min-width:44px"></span>
+        <div class="pop" id="helpwrap">
+          <button id="helpopen" title="Keys and tips" aria-label="Keys and tips">?</button>
+          <div id="helpbox" class="popbox right">
+            <dl>
+              <dt><kbd>Space</kbd></dt><dd>Hold to see only the image on the left. Holding its name in the picture does the same.</dd>
+              <dt><kbd>1</kbd>–<kbd>9</kbd></dt><dd>Show that result.</dd>
+              <dt><kbd>F</kbd></dt><dd>Fit the image in the window. Double-click swaps between fit and 100%.</dd>
+              <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd>Zoom, as do the wheel and a pinch. Drag to move.</dd>
+            </dl>
+          </div>
+        </div>
+        <div class="pop">
+          <button id="saveopen" class="primary" disabled>Download</button>
+          <div id="savebox" class="popbox right" style="width:280px">
+            <p id="savewhat" class="hint" style="margin:0"></p>
+            <label class="line">Size <select id="size"></select></label>
+            <label class="line">Format <select id="format"><option value="png">PNG</option><option value="jpeg">JPEG</option><option value="webp">WebP</option></select></label>
+            <label class="line" id="qualityrow" hidden>Quality <span style="display:flex;gap:8px;align-items:center"><input id="quality" type="range" min="50" max="100" value="92"><span id="qualitylabel">92</span></span></label>
+            <button id="savego" class="primary">Download</button>
+          </div>
+        </div>
+      </div>
+      <div id="body">
+        <div id="viewer">
+          <div class="pane" id="paneL"><div class="stage" id="stageL"><img id="imgL" alt=""></div></div>
+          <div class="pane" id="paneR"><div class="stage" id="stageR"><img id="imgR" alt=""></div></div>
+          <div class="pane" id="marks"></div>
+          <div id="divider" hidden></div>
+          <button id="badgeL" class="badge" hidden title="Hold to see only this image (or hold Space)"></button><div id="badgeR" class="badge" hidden></div>
+          <div id="loading"><i class="spin"></i><span></span></div>
+          <div id="wait"></div>
+          <div id="doing" role="status"></div>
+        </div>
+        <aside id="things" hidden>
+          <header><h3 id="thingshead"></h3><p class="how" id="thingshow"></p>
+            <p class="how scene" id="thingsscene" hidden></p>
+            <label class="outl"><input type="checkbox" id="outlines"> Outline them in the picture</label></header>
+          <ul id="thinglist"></ul>
+          <footer id="thingsfoot"></footer>
+        </aside>
+      </div>
+    </div>
+  </section>
+</main>
+<div id="toast" role="alert"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const HEAD = {"X-Zest": "1"};
+const stored = (key, value) => { try { if (value === undefined) return localStorage.getItem("zest." + key); localStorage.setItem("zest." + key, value); } catch { return null; } };
+// Write markup only when it has changed, so that a poll does not disturb what is being hovered or pressed.
+function put(element, html) { if (element.__html !== html) { element.innerHTML = html; element.__html = html; return true; } return false; }
+
+let state = {models: [], jobs: [], problem: "", limits: {}, details: {}, now: 0};
+let current = stored("job") || "";
+let skew = 0, misses = 0, timer = 0, uploading = 0, finishedUnseen = false;
+let mode = ["slider", "side", "blend"].includes(stored("mode")) ? stored("mode") : "slider";
+let view = {z: 1, x: 0, y: 0, split: .5, fitted: true}, drawn = "", peek = false, hot = -1;
+const pick = {};      // per image: what is on the right and on the left of the viewer
+const seen = {};      // the last known state of each result, to notice when one finishes
+let switching = null; // redraws being switched on or off: {job, name, off, timer, sending}
+let tries = 0;        // redraws of each thing chosen in the options; 0 until the server says its default
+let strength = "";    // how much of each redraw is let in: gentle, normal or strong
+const noted = {};     // what has been typed about each image and not yet sent, by job id
+const STRENGTHS = {
+  gentle: ["Gentle", "Adds only the finest detail. Stays closest to the photo, and may leave some of what looked wrong."],
+  normal: ["Normal", "Adds the detail the photo was too coarse or too soft to hold. Shapes and shading stay as they are."],
+  strong: ["Strong", "Lets the redraw reshape more. Crispest, and drifts furthest from the photo."],
+};
+
+// ---------------------------------------------------------------- server
+async function api(path, options = {}) {
+  let response;
+  // An upload or a rebuild may take as long as it takes; anything else that hangs is given up on.
+  const limit = options.slow ? undefined : AbortSignal.timeout(20000);
+  try { response = await fetch(path, {...options, signal: limit, headers: {...HEAD, ...options.headers}}); }
+  catch { throw new Error("The Zest server did not answer."); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `The server answered ${response.status}.`);
+  return data;
+}
+function toast(message, good, then) {
+  const box = $("toast"); box.textContent = message; box.className = good ? "good" : "bad"; box.style.display = "block";
+  box.onclick = () => { box.style.display = "none"; if (then) then(); };
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => box.style.display = "none", good ? 9000 : 7000);
+}
+// Do something on the server; the button that asked is held until the answer is in.
+async function act(path, options = {}, button) {
+  if (button) button.disabled = true;
+  try { merge(await api(path, {method: "POST", ...options})); }
+  catch (error) { toast(error.message); }
+  if (button) button.disabled = false;
+  return poll();
+}
+function merge(job) {  // the server's answer about one image, used at once without waiting for the next poll
+  if (!job || !job.id) return;
+  const at = state.jobs.findIndex(j => j.id === job.id);
+  if (at >= 0) state.jobs[at] = job; else state.jobs.unshift(job);
+}
+const going = doing => !!doing && (doing.state === "queued" || doing.state === "running");
+const busyV = v => going(v) || going(v.task);
+const busy = job => Object.values(job.variants).some(busyV);
+const DETAIL = /^(.+?)\.(details|sharp)(?:\.(\d+))?$/;  // the name of a result in which things were redrawn
+const baseOf = (job, name) => job.variants[name]?.base || (DETAIL.exec(name) || [])[1] || "";
+const sharp = name => (DETAIL.exec(name) || [])[2] === "sharp";  // the whole picture redrawn in focus, not only what went wrong
+const label = name => { const d = DETAIL.exec(name);
+  return name === "original" ? "Original" : d ? `${label(d[1])} + ${d[2] === "sharp" ? "sharpen" : "details"}${d[3] ? " " + d[3] : ""}` : (state.models.find(m => m.name === name)?.label || name); };
+const SOFT = 0.9;  // blur, in pixels, from which a picture counts as soft
+const SMALL = 800;  // pixels along the longer side below which a picture counts as small
+const now = () => Date.now() / 1000 + skew;
+const clock = seconds => { seconds = Math.max(0, Math.round(seconds)); return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`; };
+const about = seconds => seconds < 50 ? "under a minute left" : seconds < 5400 ? `about ${Math.max(1, Math.round(seconds / 60))} min left` : `about ${(seconds / 3600).toFixed(1)} h left`;
+function left(doing) {  // a guess at the time remaining, once there is something to go on
+  const spent = now() - doing.started, share = doing.progress || 0;
+  // Restoring details, the server guesses from how long its checks and redraws are taking.
+  if (doing.eta != null) return doing.eta - (now() - doing.updated) > 5 ? about(doing.eta - (now() - doing.updated)) : "";
+  return share >= .08 && spent >= 12 && share < 1 ? about(spent * (1 - share) / share) : "";
+}
+
+async function poll() {
+  clearTimeout(timer);
+  try {
+    const next = await api("api/state");
+    state = next; skew = next.now ? next.now - Date.now() / 1000 : 0; misses = 0;
+    $("status").className = state.problem ? "bad" : "";
+    $("status").lastElementChild.textContent = state.problem || `${state.models.length} upscaling models ready`;
+    $("status").title = state.problem || "";
+  } catch (error) {
+    misses++;
+    $("status").className = "bad"; $("status").lastElementChild.textContent = error.message;
+  }
+  $("offline").hidden = misses < 2;
+  // Whatever happens while drawing, the next poll must still be scheduled.
+  try { notice(); render(); } catch (error) { console.error(error); }
+  clearTimeout(timer);
+  const active = state.jobs.some(busy) || uploading;
+  timer = setTimeout(poll, misses ? 2500 : document.hidden ? (active ? 4000 : 10000) : active ? 1000 : 5000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { finishedUnseen = false; poll(); } });
+
+// Notice what has just finished: show it, or say so if the user is looking elsewhere.
+function notice() {
+  for (const job of state.jobs) for (const [name, v] of Object.entries(job.variants)) {
+    const key = job.id + "|" + name, before = seen[key];
+    seen[key] = v.state;
+    if (!before || before === v.state || !["queued", "running"].includes(before)) continue;
+    if (v.state === "done") {
+      const mine = pick[job.id] || (pick[job.id] = {}), base = baseOf(job, name);
+      // A details result takes the place of the result it was made from, and is compared with it.
+      if (base && (!mine.right || mine.right === base)) { mine.right = name; mine.chose = false; if (job.id === current) drawn = ""; }
+      if (job.id !== current || document.hidden) {
+        finishedUnseen = finishedUnseen || document.hidden;
+        toast(`${job.name}: ${label(name)} is ready.`, true, () => open(job.id));
+      }
+    } else if (v.state === "error" && (job.id !== current || document.hidden)) toast(`${job.name}: ${label(name)} failed. ${v.error || ""}`);
+  }
+}
+
+function upload(files) {
+  const queue = [...files];
+  const next = () => {
+    const file = queue.shift();
+    if (!file) return poll();
+    const limit = state.limits.upload_mb;
+    if (limit && file.size > limit * 2 ** 20) { toast(`${file.name} is over the ${limit} MB upload limit.`); return next(); }
+    uploading++; showUploading(file.name, 0);
+    // fetch cannot report how much has been sent; this can.
+    const request = new XMLHttpRequest(), query = new URLSearchParams({name: file.name || "pasted image", models: $("model").value});
+    request.open("POST", `api/jobs?${query}`); request.setRequestHeader("X-Zest", "1"); request.responseType = "json";
+    request.upload.onprogress = event => showUploading(file.name, event.lengthComputable ? event.loaded / event.total : 0);
+    request.upload.onload = () => showUploading(file.name, 1);
+    request.onloadend = () => {
+      uploading--; showUploading();
+      if (request.status >= 200 && request.status < 300 && request.response?.id) { merge(request.response); open(request.response.id); }
+      else toast(request.response?.error || (request.status ? `The server answered ${request.status}.` : "The Zest server did not answer."));
+      next();
+    };
+    request.send(file);
+  };
+  next();
+}
+function showUploading(name, share) {
+  const [title, hint, bar] = $("drop").children;
+  $("drop").classList.toggle("busy", uploading > 0);
+  title.textContent = !uploading ? "Drop an image here" : share >= 1 ? "Reading the image…" : `Uploading… ${Math.round(share * 100)}%`;
+  hint.textContent = uploading ? name || "" : "or click to choose one. Pasting works too.";
+  bar.style.width = uploading ? Math.round(share * 100) + "%" : "0";
+}
+
+// ------------------------------------------------------------ the sidebar
+function renderModels() {
+  const select = $("model"), keep = select.value || stored("model") || "auto";
+  const options = [["auto", "Auto: pick for this image"], ...state.models.map(m => [m.name, m.label]), ["all", "All of them, to compare"]];
+  put(select, options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join(""));
+  select.value = options.some(o => o[0] === keep) ? keep : "auto";
+  const picked = state.models.find(m => m.name === select.value);
+  $("modelhint").textContent = picked ? picked.blurb
+    : select.value === "all" ? "Runs every model so you can compare them. Takes that many times longer."
+    : "Measures compression damage and noise in the image, then uses the model that handles it best.";
+}
+$("model").onchange = () => { stored("model", $("model").value); renderModels(); };
+
+// What an image is doing right now, in a few words, for the list and the header.
+function doingNow(job) {
+  for (const [name, v] of Object.entries(job.variants)) {
+    if (v.state === "running") return {name, v, doing: v, text: v.cancel ? "Stopping" : baseOf(job, name) ? v.stage || (sharp(name) ? "Sharpening" : "Restoring details") : `Upscaling with ${label(name)}${v.stage ? " · " + v.stage.toLowerCase() : ""}`};
+    if (v.task?.state === "running") return {name, v, doing: v.task, text: v.task.stage || "Redrawing one thing"};
+  }
+  for (const [name, v] of Object.entries(job.variants)) {
+    if (v.state === "queued") return {name, v, doing: v, waiting: true, text: "Waiting its turn"};
+    if (v.task?.state === "queued") return {name, v, doing: v.task, waiting: true, text: "Waiting its turn"};
+  }
+  return null;
+}
+function overall(job) {  // how far along an image's results are, all together
+  const all = Object.values(job.variants);
+  return all.reduce((sum, v) => sum + (v.state === "queued" ? 0 : v.state === "running" ? v.progress || 0 : 1), 0) / Math.max(all.length, 1);
+}
+function jobLine(job) {
+  const all = Object.values(job.variants), at = doingNow(job);
+  if (at) return {text: at.text + "…", share: overall(job), unknown: at.waiting || !(at.doing.progress > 0)};
+  const good = all.filter(v => v.state === "done").length;
+  if (good) return {text: `${job.input.width}×${job.input.height} · ${good} result${good > 1 ? "s" : ""}`};
+  return {text: all.find(v => v.error)?.error || (all.length ? "Cancelled" : "No results"), bad: true};
+}
+function renderJobs() {
+  put($("jobs"), state.jobs.map(job => {
+    const line = jobLine(job);
+    return `<li data-id="${job.id}" class="${job.id === current ? "current" : ""}">
+      <img src="api/jobs/${job.id}/thumb" alt="" loading="lazy">
+      <div style="min-width:0"><div class="name">${esc(job.name)}</div>
+        <div class="sub ${line.bad ? "bad" : ""}" title="${esc(line.text)}">${esc(line.text)}</div>
+        ${line.share === undefined ? "" : `<div class="meter ${line.unknown ? "unknown" : ""}"><b style="width:${Math.round(3 + line.share * 97)}%"></b></div>`}</div>
+      <button data-del="${job.id}" title="Remove this image and its results" aria-label="Remove ${esc(job.name)}">×</button></li>`;
+  }).join(""));
+  $("jobshead").hidden = !state.jobs.length;
+  $("keep").textContent = state.jobs.length && state.limits.keep_hours ? `Results are kept on the server for ${Math.round(state.limits.keep_hours)} hours.` : "";
+}
+$("jobs").onclick = event => {
+  const remove = event.target.closest("[data-del]"), item = event.target.closest("li");
+  if (remove) act(`api/jobs/${remove.dataset.del}`, {method: "DELETE"}, remove);
+  else if (item) open(item.dataset.id);
+};
+function open(id) { current = id; stored("job", id); drawn = ""; view.fitted = true; hot = -1; render(); }
+
+// The header says what the server is working on, whichever image is open.
+function renderPill() {
+  let found = null;
+  for (const job of state.jobs) { const at = doingNow(job); if (at && !at.waiting) { found = {job, at}; break; } }
+  $("pill").hidden = !found;
+  if (found) {
+    $("pill").dataset.id = found.job.id;
+    const share = found.at.doing.progress > 0 ? ` · ${Math.round(found.at.doing.progress * 100)}%` : "";
+    $("pill").lastElementChild.textContent = `${found.job.name}: ${found.at.text}${share}`;
+  }
+  const waiting = state.jobs.reduce((n, job) => n + Object.values(job.variants).filter(v => v.state === "queued" || v.task?.state === "queued").length, 0);
+  $("pill").title = "Show the image being worked on" + (waiting ? `. ${waiting} more waiting.` : "");
+  document.title = found ? `${found.at.doing.progress > 0 ? Math.round(found.at.doing.progress * 100) + "% · " : "… "}Zest` : finishedUnseen ? "✓ Zest" : "Zest";
+}
+$("pill").onclick = () => open($("pill").dataset.id);
+
+// --------------------------------------------------------------- the panel
+const doneNames = job => Object.keys(job.variants).filter(name => job.variants[name].state === "done");
+// What to show: the result on the right, and what it is compared with on the left.
+function choose(job) {
+  const done = doneNames(job), mine = pick[job.id] || (pick[job.id] = {});
+  if (!done.includes(mine.right)) mine.right = done.includes(job.recommended) ? job.recommended : done.find(name => !baseOf(job, name)) || done[0] || "";
+  const base = baseOf(job, mine.right), usual = done.includes(base) ? base : "original";
+  // The left stays where the user put it. Otherwise a details result is set against the result it was made from.
+  if (!mine.chose || (mine.left !== "original" && !done.includes(mine.left)) || mine.left === mine.right) { mine.left = usual; mine.chose = false; }
+  return mine;
+}
+function showResult(job, name) {
+  const mine = pick[job.id] || (pick[job.id] = {});
+  if (mine.chose && mine.left === name && mine.right) mine.left = mine.right;  // the two change places
+  mine.right = name; drawn = ""; hot = -1; render();
+}
+
+function resultCard(job, name, sel) {
+  const v = job.variants[name], model = state.models.find(m => m.name === name), details = !!baseOf(job, name);
+  const star = name === job.recommended ? `<span class="star" title="Suggested for this image">★</span>` : "";
+  if (!v) return `<span class="res run"><button class="pick" data-run="${esc(name)}" title="${esc(model.blurb)} Click to run it.">${star}＋ ${esc(label(name))}</button></span>`;
+  const things = v.things || [], redrawn = v.things ? things.filter(t => t.state === "redrawn").length : (v.details?.redrawn || []).length;
+  const text = v.state === "done" ? (v.task?.state === "running" || v.task?.state === "queued" ? "redrawing…" : details ? `${redrawn} redrawn` : v.seconds != null ? `${Math.round(v.seconds)} s` : "")
+    : v.state === "running" ? (v.cancel ? "stopping…" : `${Math.round((v.progress || 0) * 100)}%`)
+    : v.state === "queued" ? "waiting" : v.state === "error" ? "failed" : "cancelled";
+  const tip = v.state === "done" ? (details ? `${sharp(name) ? "The whole picture redrawn in focus" : "Small things redrawn"}. Click to show it.` : (model?.blurb || "") + " Click to show it.")
+    : v.state === "error" ? `${v.error || "It failed."} Click to try again.` : v.state === "cancelled" ? "Cancelled. Click to run it again."
+    : v.state === "queued" ? `Waiting for ${v.ahead || 1} other${v.ahead > 1 ? "s" : ""} to finish.` : v.stage || "Working on it.";
+  const side = name === sel.right ? "shown" : name === sel.left ? "left" : "";
+  const which = v.state !== "done" || !sel.right ? "" : name === sel.right ? `<span class="side">shown</span>` : name === sel.left ? `<span class="side" style="color:var(--dim)">left</span>` : "";
+  const removing = going(v) ? [`data-stop="${esc(name)}"`, "Cancel this one"] : busyV(v) ? null : [`data-rm="${esc(name)}"`, details ? "Remove this result" : "Remove this result and any details made from it"];
+  return `<span class="res ${v.state} ${side}">
+    <button class="pick" data-show="${esc(name)}" data-state="${v.state}" title="${esc(tip)}">${going(v) ? `<i class="spin"></i>` : ""}${star}${esc(label(name))} <small>${esc(text)}</small>${which}</button>
+    ${removing ? `<button class="rm" ${removing[0]} title="${removing[1]}" aria-label="${removing[1]}: ${esc(label(name))}">×</button>` : ""}</span>`;
+}
+
+function render() {
+  renderModels(); renderJobs(); renderPill();
+  let job = state.jobs.find(j => j.id === current);
+  if (!job && state.jobs.length && !uploading) { job = state.jobs[0]; current = job.id; }
+  $("empty").hidden = !!job; $("panel").hidden = !job;
+  if (!job) return;
+  const done = doneNames(job), sel = choose(job);
+  const scale = done.length ? job.variants[done[0]].scale : 4;
+  $("title").textContent = job.name;
+  $("facts").textContent = `${job.input.width}×${job.input.height} → ${job.input.width * scale}×${job.input.height * scale}`
+    + (done.some(name => job.variants[name].reduced) ? " · shown at reduced size; the download is full size" : "");
+  const a = job.analysis;
+  const soft = a.blur >= SOFT, small = !soft && Math.max(job.input.width, job.input.height) < SMALL;
+  $("verdict").textContent = `Input: ${a.summary}${soft ? "; soft" : small ? "; small" : ""}.`;
+  $("verdict").title = `Noise ${a.noise} grey levels · ${a.jpeg_quality ? "JPEG quality " + a.jpeg_quality : "no JPEG compression found"}. This decides which model Auto uses (★).`
+    + (soft ? ` Soft: its sharpest edges are blurred by about ${a.blur.toFixed(1)} pixels, so it holds less detail than its size. Sharpen is for that.` : small ? " Small: most of what an enlargement of it shows has to be drawn in. Sharpen does that evenly over the whole picture." : "");
+
+  // Each model, then the details results made from it.
+  const names = [];
+  for (const model of state.models) { names.push(model.name); names.push(...Object.keys(job.variants).filter(name => baseOf(job, name) === model.name)); }
+  names.push(...Object.keys(job.variants).filter(name => !names.includes(name)));  // from a model no longer downloaded
+  put($("results"), names.map(name => resultCard(job, name, sel)).join(""));
+  $("runall").hidden = state.models.every(m => ["queued", "running", "done"].includes(job.variants[m.name]?.state));
+  renderOptions(job, sel);
+
+  const options = ["original", ...done.filter(name => name !== sel.right)];
+  put($("left"), options.map(n => `<option value="${esc(n)}">${esc(label(n))}</option>`).join(""));
+  $("left").value = sel.left; $("left").disabled = !sel.right;
+  for (const id of ["slider", "side", "blend"]) { $("mode" + id).classList.toggle("on", mode === id); $("mode" + id).disabled = !sel.right; }
+  draw(job, sel);
+  renderThings(job, sel);
+  renderDoing(job, sel);
+}
+$("results").onclick = event => {
+  const job = state.jobs.find(j => j.id === current), button = event.target.closest("button");
+  if (!job || !button) return;
+  if (event.detail) button.blur();
+  const {run, show, stop, rm} = button.dataset;
+  if (run) act(`api/jobs/${job.id}/variants?models=${encodeURIComponent(run)}`, {}, button);
+  else if (stop) act(`api/jobs/${job.id}/cancel?variant=${encodeURIComponent(stop)}`, {}, button);
+  else if (rm) act(`api/jobs/${job.id}/variants/${encodeURIComponent(rm)}`, {method: "DELETE"}, button);
+  else if (show && button.dataset.state === "done") showResult(job, show);
+  else if (show && ["error", "cancelled"].includes(button.dataset.state)) {
+    const v = job.variants[show], base = baseOf(job, show);
+    if (base) act(`api/jobs/${job.id}/details?${new URLSearchParams({base, ...(v.options ? {scope: v.options.scope, tries: v.options.tries, painter: v.options.painter, strength: v.options.strength || "normal"} : {})})}`, {body: JSON.stringify({notes: v.options?.notes || ""})}, button);
+    else act(`api/jobs/${job.id}/variants?models=${encodeURIComponent(show)}`, {}, button);
+  }
+};
+$("runall").onclick = () => act(`api/jobs/${current}/variants?models=all`, {}, $("runall"));
+$("left").onchange = () => { const job = state.jobs.find(j => j.id === current); if (job) { Object.assign(pick[job.id], {left: $("left").value, chose: true}); drawn = ""; render(); } };
+
+// ------------------------------------------------- restoring details: options
+const popups = ["dopts", "sopts", "helpbox", "savebox"];
+function toggle(id, event) {
+  event.stopPropagation();
+  for (const other of popups) $(other).classList.toggle("open", other === id && !$(id).classList.contains("open"));
+  // One that would run off the right edge opens leftwards instead.
+  if (id === "dopts" || id === "sopts") { $(id).classList.remove("right"); $(id).classList.toggle("right", $(id).getBoundingClientRect().right > innerWidth - 8); }
+  // And one taller than the room under it scrolls.
+  if ($(id).classList.contains("open")) { $(id).style.maxHeight = ""; $(id).style.maxHeight = Math.max(innerHeight - $(id).getBoundingClientRect().top - 10, 220) + "px"; }
+}
+for (const id of popups) $(id).onclick = event => event.stopPropagation();
+document.addEventListener("click", () => { for (const id of popups) $(id).classList.remove("open"); });
+$("details").onclick = event => toggle("dopts", event);
+$("sharpen").onclick = event => toggle("sopts", event);
+$("helpopen").onclick = event => toggle("helpbox", event);
+$("saveopen").onclick = event => toggle("savebox", event);
+
+// Restore details ("d") and Sharpen ("s") ask much the same things.
+function renderOptions(job, sel) {
+  const helper = state.details || {}, plain = Object.keys(job.variants).filter(name => !baseOf(job, name) && ["queued", "running", "done"].includes(job.variants[name].state));
+  const painters = helper.painters || [];
+  if (!tries) tries = +stored("tries") || helper.tries || 3;
+  if (!strength) strength = STRENGTHS[stored("strength")] ? stored("strength") : STRENGTHS[helper.strength] ? helper.strength : "normal";
+  const counts = [...new Set([1, 3, 5, tries])].sort((x, y) => x - y);
+  for (const p of ["d", "s"]) {
+    $(p === "d" ? "details" : "sharpen").disabled = !plain.length;
+    $(p + "problem").hidden = !helper.problem; $(p + "problem").textContent = helper.problem || "";
+    if (put($(p + "base"), plain.map(n => `<option value="${esc(n)}">${esc(label(n))}</option>`).join("")) || !$(p + "base").value) {
+      const wanted = baseOf(job, sel.right) || sel.right;
+      $(p + "base").value = plain.includes(wanted) ? wanted : plain[0] || "";
+    }
+    const select = $(p + "painter");
+    put(select, painters.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join(""));
+    if (!select.dataset.set && helper.painter) { select.value = painters.includes(stored("painter")) ? stored("painter") : helper.painter; select.dataset.set = "1"; }
+    $(p + "painterrow").hidden = painters.length < 2;
+    put($(p + "tries"), counts.map(n => `<button data-n="${n}" class="${n === tries ? "on" : ""}">${n}</button>`).join(""));
+    put($(p + "strength"), Object.entries(STRENGTHS).map(([key, [name]]) => `<button data-s="${key}" class="${key === strength ? "on" : ""}">${name}</button>`).join(""));
+    $(p + "strengthhint").textContent = STRENGTHS[strength][1];
+    $(p + "go").disabled = !!helper.problem || !plain.length;
+    // What was typed for this image, or what was last sent with it.
+    const box = $(p + "notes");
+    if (box.dataset.job !== job.id) { box.dataset.job = job.id; box.value = noted[job.id] ?? job.notes ?? ""; }
+  }
+  const all = document.querySelector("[name=dscope]:checked").value === "all";
+  $("dtime").textContent = `About half a minute to look at the picture, then ${all ? "" : "20 to 30 seconds to check each thing and "}${15 * tries} to ${20 * tries} seconds to redraw one. `
+    + "A crowded photo can take half an hour. It carries on if you close this page.";
+  $("stime").textContent = `About half a minute to look at the picture and ${15 * tries} to ${25 * tries} seconds to redraw it (longer for a large one, which is done in parts). Then 20 seconds to check each very small thing, and as long as the picture took for each that needs a closer redraw. It carries on if you close this page.`;
+  const blur = job.analysis.blur, small = Math.max(job.input.width, job.input.height) < SMALL;
+  $("ssoft").textContent = blur >= SOFT ? `This photo measures as soft: blurred by about ${blur.toFixed(1)} pixels. That is what Sharpen is for.`
+    : small ? `This photo is small (${job.input.width} × ${job.input.height}), so most of what an enlargement shows has to be drawn in. Sharpen draws it evenly, over the whole picture.`
+    : "This photo is sharp for its size, so Sharpen has little to add and will mostly swap one rendering of its fine detail for another. If it is small things that look wrong, use Restore details.";
+}
+for (const p of ["d", "s"]) {
+  $(p + "tries").onclick = event => { const n = +event.target.dataset.n; if (n) { tries = n; stored("tries", n); render(); } };
+  $(p + "strength").onclick = event => { const key = event.target.dataset.s; if (key) { strength = key; stored("strength", key); render(); } };
+  $(p + "notes").oninput = () => { noted[current] = $(p + "notes").value; $(p === "d" ? "snotes" : "dnotes").value = noted[current]; };
+  $(p + "painter").onchange = () => { stored("painter", $(p + "painter").value); $(p === "d" ? "spainter" : "dpainter").value = $(p + "painter").value; };
+  $(p + "go").onclick = async () => {
+    const job = state.jobs.find(j => j.id === current), base = $(p + "base").value;
+    if (!job || !base) return;
+    const query = new URLSearchParams({base, scope: p === "s" ? "sharp" : document.querySelector("[name=dscope]:checked").value, tries, strength});
+    if ($(p + "painter").value) query.set("painter", $(p + "painter").value);
+    $(p + "opts").classList.remove("open");
+    // Watch it work over the result it works on.
+    if (job.variants[base]?.state === "done") { pick[job.id].right = base; drawn = ""; }
+    await act(`api/jobs/${job.id}/details?${query}`, {body: JSON.stringify({notes: $(p + "notes").value.trim()})}, $(p + "go"));
+    delete noted[job.id];
+  };
+}
+for (const radio of document.querySelectorAll("[name=dscope]")) radio.onchange = render;
+
+// ------------------------------------------------- restoring details: things
+// The details result whose things to list: the one shown, or one being made from what is shown.
+function focused(job, sel) {
+  const shown = job.variants[sel.right];
+  if (shown && baseOf(job, sel.right)) return {name: sel.right, v: shown};
+  const name = Object.keys(job.variants).find(n => job.variants[n].state === "running" && baseOf(job, n) && (!sel.right || baseOf(job, n) === sel.right));
+  return name ? {name, v: job.variants[name]} : null;
+}
+function thingState(job, name, v, index) {  // what is on the switch counts until the server has caught up
+  const thing = v.things[index];
+  if (switching && switching.job === job.id && switching.name === name && ["redrawn", "off"].includes(thing.state)) return switching.off.has(index) ? "off" : "redrawn";
+  return thing.state;
+}
+function renderThings(job, sel) {
+  const at = focused(job, sel);
+  $("things").hidden = !at;
+  if (!at) return;
+  const {name, v} = at, things = v.things || [], running = v.state === "running", task = v.task || {};
+  const held = running || going(task) || (switching && switching.sending);
+  const count = state => things.filter((t, i) => thingState(job, name, v, i) === state).length;
+  $("thingshead").innerHTML = running ? `<i class="spin"></i>${sharp(name) ? "Sharpening" : "Restoring details"}`
+    : switching && switching.name === name ? `<i class="spin"></i>Applying…`
+    : v.things ? `${count("redrawn")} redrawn · ${things.length - count("redrawn")} left alone` : `${(v.details?.redrawn || []).length} redrawn · ${(v.details?.left || []).length} left alone`;
+  const o = v.options;
+  $("thingshow").textContent = o ? `${{all: "Every small thing", sharp: "The whole picture, then what still looks wrong"}[o.scope] || "Only what went wrong"} · ${o.tries} redraw${o.tries > 1 ? "s" : ""} of each${o.strength && o.strength !== "normal" ? " · " + o.strength : ""} · ${o.painter}` : "";
+  $("thingsfoot").textContent = "What is redrawn is plausible detail that fits the pixels, not detail recovered from them. Switch a redraw off if it drifted from the original."
+    + (sharp(name) ? "" : " If the redrawn things stand out from the rest of the picture, Sharpen redraws all of it evenly.");
+  // What the vision model made of the picture, with the notes worked in; it described each thing with that in mind.
+  $("thingsscene").hidden = !v.scene && !o?.notes;
+  put($("thingsscene"), (v.scene ? `<b>Taken to show:</b> ${esc(v.scene)}` : "") + (o?.notes ? `${v.scene ? "<br>" : ""}<b>Your notes:</b> ${esc(o.notes)}` : ""));
+  $("outlines").checked = stored("outlines") === "1"; $("outlines").parentElement.hidden = !things.length || running;
+  if (!v.things) {  // made before things were kept one by one: only their names are known
+    const list = (title, names) => names.length ? `<li class="plainlist"><div class="what">${title}</div><div class="is">${esc(names.join("; "))}</div></li>` : "";
+    put($("thinglist"), running ? `<li class="plainlist"><div class="is">Looking at the picture…</div></li>`
+      : list("Redrawn", v.details?.redrawn || []) + list("Left alone", v.details?.left || []));
+    return;
+  }
+  if (!things.length) { put($("thinglist"), `<li class="plainlist"><div class="is"><i class="spin"></i> Looking at the picture for small things…</div></li>`); return; }
+  // Each thing's picture is cut from the image it will end up in, or the one being worked on.
+  const from = v.state === "done" ? name : v.base, shownV = job.variants[from], W = shownV?.width || 1, H = shownV?.height || 1;
+  const url = shownV?.state === "done" ? source(job, from, false) : "";
+  put($("thinglist"), things.map((thing, index) => {
+    const is = thingState(job, name, v, index), [l, t, r, b] = thing.box;
+    const side = Math.max((r - l) * W, (b - t) * H) * 1.2, k = 46 / side;
+    const crop = url ? `background-image:url('${url}');background-size:${W * k}px ${H * k}px;background-position:${-((l + r) / 2 * W - side / 2) * k}px ${-((t + b) / 2 * H - side / 2) * k}px` : "";
+    const failed = task.state === "error" && task.index === index, lined = task.state === "queued" && task.index === index;
+    const [note, tone] = failed ? [task.error || "The redraw failed.", "bad"] : lined ? ["Waiting to be redrawn", ""]
+      : is === "waiting" ? ["Waiting", ""] : is === "checking" ? [`<i class="spin"></i> Checking`, ""]
+      : is === "drawing" ? [`<i class="spin"></i> Redrawing`, ""]
+      : is === "redrawn" ? ["Redrawn", "good"] : is === "off" ? ["Redraw switched off", ""]
+      : is === "left" ? ["Came out well: left alone", ""] : is === "part" ? ["With the whole picture", ""] : ["No usable redraw: left alone", ""];
+    const queued = going(task) && task.index === index;
+    const controls = running || !("base" in v) ? "" : queued ? `<button data-untask="1" title="Cancel this redraw">Cancel</button>`
+      : (["redrawn", "off"].includes(is) ? `<button class="switch" role="switch" aria-checked="${is === "redrawn"}" data-switch="${index}" ${held ? "disabled" : ""} title="${is === "redrawn" ? "Using the redraw. Switch off to go back to the plain upscale here." : "Using the plain upscale here. Switch on to use the redraw."}" aria-label="Use the redraw of ${esc(thing.what)}"></button>` : "")
+        + `<button data-redo="${index}" ${held ? "disabled" : ""} title="${["redrawn", "off"].includes(is) ? "Redraw it again: each redraw comes out differently" : is === "part" ? "Redraw it from a close-up of its own. It may then match the rest less well." : "Redraw it anyway"}">${["redrawn", "off"].includes(is) ? "Again" : "Redraw"}</button>`;
+    return `<li data-thing="${index}" class="${index === hot ? "hot" : ""}" title="${failed ? "" : "Click to look at it closely"}"><div class="crop" style="${crop}"></div>
+      <div style="min-width:0"><div class="what" title="${esc(thing.what)}">${esc(thing.what)}</div><div class="is ${tone}" ${failed ? `title="${esc(note)}"` : ""}>${failed ? esc(note) : note}</div></div>
+      <div class="act">${controls}</div></li>`;
+  }).join(""));
+}
+$("thinglist").onclick = event => {
+  const job = state.jobs.find(j => j.id === current), sel = job && choose(job), at = job && focused(job, sel), button = event.target.closest("button"), row = event.target.closest("[data-thing]");
+  if (!at) return;
+  const path = extra => `api/jobs/${job.id}/${extra}`, name = encodeURIComponent(at.name);
+  if (button?.dataset.switch) return flip(job, at, +button.dataset.switch);
+  if (button?.dataset.redo) return act(path(`redo?variant=${name}&index=${button.dataset.redo}`), {}, button);
+  if (button?.dataset.untask) return act(path(`cancel?variant=${name}`), {}, button);
+  if (row) { hot = +row.dataset.thing; zoomTo(at.v.things[hot].box); render(); }
+};
+$("thinglist").onmouseover = event => { const row = event.target.closest("[data-thing]"), index = row ? +row.dataset.thing : -1; if (index !== hot) { hot = index; place(); } };
+$("thinglist").onmouseleave = () => { hot = -1; place(); };
+$("outlines").onchange = () => { stored("outlines", $("outlines").checked ? "1" : "0"); place(); };
+// Switching redraws on and off rebuilds the result, which takes a few seconds for a large one, so quick changes go together.
+function flip(job, at, index) {
+  if (!switching || switching.job !== job.id || switching.name !== at.name)
+    switching = {job: job.id, name: at.name, off: new Set(at.v.things.map((t, i) => t.state === "off" ? i : -1).filter(i => i >= 0))};
+  switching.off.has(index) ? switching.off.delete(index) : switching.off.add(index);
+  clearTimeout(switching.timer);
+  switching.timer = setTimeout(async () => {
+    const mine = switching; mine.sending = true; render();
+    try { merge(await api(`api/jobs/${mine.job}/things?variant=${encodeURIComponent(mine.name)}&off=${[...mine.off].join(",")}`, {method: "POST", slow: true})); }
+    catch (error) { toast(error.message); }
+    if (switching === mine) switching = null;
+    poll();
+  }, 700);
+  render();
+}
+
+// ------------------------------------------------------- what is being done
+function renderDoing(job, sel) {
+  const at = doingNow(job), box = $("doing");
+  box.style.display = at ? "block" : "none";
+  box.classList.toggle("centre", !!at && !sel.right);
+  if (!at) return;
+  const {name, v, doing} = at, base = baseOf(job, name), redo = doing !== v;
+  const title = at.waiting ? "Waiting its turn" : redo ? "Redrawing one thing" : base ? `${sharp(name) ? "Sharpening" : "Restoring details on"} ${label(base)}` : `Upscaling with ${label(name)}`;
+  const first = now() - (doing.started || now()) < 20 ? "Starting" : "Working; a model that is not loaded yet takes a while to start";
+  const stage = at.waiting ? `${doing.ahead || 1} other${doing.ahead > 1 ? "s are" : " is"} ahead of this. ${base && !redo ? (sharp(name) ? "Sharpening" : "Details") : label(name)} will start by itself.`
+    : v.cancel ? "Stopping once the step it is on has finished…" : doing.stage || first;
+  const share = doing.progress || 0, more = Object.values(job.variants).filter(x => x !== v && (x.state === "queued" || x.task?.state === "queued")).length;
+  put(box, `<h3>${at.waiting ? "" : `<i class="spin"></i>`}${esc(title)}</h3><p class="stage-text" title="${esc(stage)}">${esc(stage)}</p>
+    <div class="meter ${share > 0 && !at.waiting ? "" : "unknown"}"><b style="width:${Math.round(share * 100)}%"></b></div>
+    <div class="foot"><span id="spent"></span><span id="togo"></span>${more ? `<span>${more} more waiting</span>` : ""}
+      <button id="stop" data-name="${esc(name)}" ${v.cancel ? "disabled" : ""}>${v.cancel ? "Stopping…" : "Cancel"}</button></div><p class="note" id="quiet" hidden></p>`);
+  tick();
+}
+$("doing").addEventListener("pointerdown", event => event.stopPropagation());
+$("doing").onclick = event => { const stop = event.target.closest("#stop"); if (stop) act(`api/jobs/${current}/cancel?variant=${encodeURIComponent(stop.dataset.name)}`, {}, stop); };
+// Once a second: the clock moves even when nothing else does, so a long step never looks like a freeze.
+function tick() {
+  const job = state.jobs.find(j => j.id === current), at = job && doingNow(job);
+  if (!at || !$("spent")) return;
+  const doing = at.doing;
+  $("spent").textContent = at.waiting || !doing.started ? "" : clock(now() - doing.started) + (misses ? " (no contact)" : "");
+  $("togo").textContent = at.waiting || at.v.cancel ? "" : left(doing);
+  const quiet = at.waiting || !doing.updated ? 0 : now() - doing.updated;
+  $("quiet").hidden = quiet < 75;
+  if (quiet >= 75) $("quiet").textContent = `Nothing new for ${Math.round(quiet / 60) || 1} min. ${quiet < 900 ? "Lemonade may be loading a model, which can take a few minutes the first time." : "That is unusually long; check that Lemonade is still running."}`;
+}
+setInterval(tick, 1000);
+
+// -------------------------------------------------------------- the viewer
+// Results can be tens of megapixels. Each has a detailed copy and, when it is
+// large, a quick one sized for fitting the window. The quick one shows first;
+// the detailed one replaces it once the zoom would show its extra pixels.
+function source(job, name, detail) {
+  if (name === "original") return `api/jobs/${job.id}/input`;
+  const v = job.variants[name];
+  return `api/jobs/${job.id}/view/${encodeURIComponent(name)}?v=${v.finished}${v.fit && !detail ? "&size=fit" : ""}`;
+}
+// Fetch an image in the background and swap it in when it is ready, so the
+// viewer never blanks, and says so while it waits.
+function show(element, url) {
+  if (element.dataset.want === url) return;
+  element.dataset.want = url; element.dataset.failed = "";
+  load(element, url, 0);
+  loadingNote();
+}
+// A load that fails (the line dropped, or the server was restarted) is tried
+// again a few times, and after that says so and waits to be asked.
+function load(element, url, attempt) {
+  const loader = new Image(), wanted = () => element.dataset.want === url;
+  loader.onload = () => {
+    if (!wanted()) return;
+    element.src = loader.src; element.dataset.shown = url; element.hidden = false;
+    loadingNote(); images();  // the detailed copy may be next
+  };
+  loader.onerror = () => {
+    if (!wanted()) return;
+    if (attempt < 3) return setTimeout(() => { if (wanted()) load(element, url, attempt + 1); }, [1500, 4000, 9000][attempt]);
+    element.dataset.failed = url; loadingNote();
+  };
+  // Asked for under another address the next time, so a cut-short copy the browser kept is not what comes back.
+  loader.src = attempt ? `${url}${url.includes("?") ? "&" : "?"}again=${attempt}` : url;
+}
+function loadingNote() {
+  const waiting = [$("imgL"), $("imgR")].filter(e => e.dataset.want && e.dataset.want !== e.dataset.shown);
+  const failed = waiting.some(e => e.dataset.failed === e.dataset.want);
+  $("loading").style.display = waiting.length && drawn ? "flex" : "none";
+  $("loading").classList.toggle("failed", failed);
+  if (!waiting.length) return;
+  const detail = waiting.some(e => !e.dataset.want.includes("size=fit") && e.dataset.detail);
+  $("loading").lastElementChild.textContent = failed ? `${detail ? "The full-detail copy" : "The picture"} did not load. Click to try again.`
+    : detail ? "Loading full detail…" : "Loading…";
+}
+$("loading").onpointerdown = event => event.stopPropagation();  // a click on it is not the start of a drag
+$("loading").onclick = () => {
+  for (const element of [$("imgL"), $("imgR")]) if (element.dataset.failed && element.dataset.failed === element.dataset.want) element.dataset.want = element.dataset.failed = "";
+  images();
+};
+function images() {
+  const job = state.jobs.find(j => j.id === current);
+  if (!job || !drawn) return;
+  const sel = choose(job);
+  for (const [element, name] of [[$("imgL"), sel.left], [$("imgR"), sel.right]]) {
+    const v = job.variants[name], key = `${job.id}|${name}`;
+    if (!name || (name !== "original" && v?.state !== "done")) continue;
+    // Once the detailed copy has been asked for, stay with it.
+    if (v?.fit && view.z * v.width > v.fit_width * 1.15) element.dataset.detail = key;
+    else if (element.dataset.detail !== key) element.dataset.detail = "";
+    // The detailed copy of a large result can be many megabytes. Until the pane
+    // shows this result at all, the quick copy goes first and the detailed one follows.
+    const has = [source(job, name, true), source(job, name, false)].includes(element.dataset.shown);
+    show(element, source(job, name, element.dataset.detail === key && has));
+  }
+}
+function blank(...ids) { for (const id of ids) { $(id).hidden = true; $(id).removeAttribute("src"); $(id).dataset.want = $(id).dataset.shown = ""; } }
+function draw(job, sel) {
+  const v = job.variants[sel.right], at = doingNow(job);
+  $("saveopen").disabled = !v;
+  // With no result yet there is still the original to look at, unless nothing is on its way either.
+  const nothing = !v && !at;
+  $("wait").style.display = nothing ? "flex" : "none";
+  if (nothing) {
+    const failed = Object.values(job.variants).find(x => x.error);
+    $("wait").textContent = failed ? `${failed.error} Pick a model above to try again.` : "Pick a model above to upscale this image.";
+    blank("imgL", "imgR"); for (const id of ["divider", "badgeL", "badgeR"]) $(id).hidden = true;
+    drawn = ""; loadingNote(); marks(job, sel); return;
+  }
+  const w = v ? v.width : job.input.width * 4, h = v ? v.height : job.input.height * 4;
+  const key = [job.id, sel.left, sel.right, v?.finished].join("|");
+  if (key !== drawn) {
+    if (!drawn.startsWith(job.id + "|")) blank("imgL", "imgR");  // another image: nothing on screen belongs to it
+    if (!v) blank("imgR");
+    drawn = key;
+    for (const id of ["stageL", "stageR"]) { $(id).style.width = w + "px"; $(id).style.height = h + "px"; $(id).classList.toggle("clear", !!job.input.alpha); }
+    $("imgL").className = sel.left === "original" ? "" : "result"; $("imgR").className = "result";
+    $("viewer").dataset.w = w; $("viewer").dataset.h = h; $("viewer").dataset.single = v ? "" : "1";
+    if (view.fitted) fit();
+    if (v) sizes(job, v);
+  }
+  place();
+}
+// The part of the viewer one image gets: all of it, or half when the two are side by side.
+function pane() {
+  const box = $("viewer").getBoundingClientRect(), halves = mode === "side" && !$("viewer").dataset.single;
+  return {box, halves, width: halves ? box.width / 2 : box.width, height: box.height};
+}
+function fit() {
+  const p = pane(), w = +$("viewer").dataset.w, h = +$("viewer").dataset.h;
+  if (!w || !p.width) return;
+  view.z = Math.min(p.width / w, p.height / h) * .98;
+  view.x = (p.width - w * view.z) / 2; view.y = (p.height - h * view.z) / 2; view.fitted = true; place();
+}
+function place() {
+  const job = state.jobs.find(j => j.id === current);
+  if (!job || !drawn) return;
+  const sel = choose(job), p = pane(), single = !!$("viewer").dataset.single;
+  images();
+  $("paneL").style.left = "0"; $("paneL").style.width = p.width + "px";
+  for (const id of ["paneR", "marks"]) { $(id).style.left = (p.halves ? p.width : 0) + "px"; $(id).style.width = p.width + "px"; }
+  for (const id of ["stageL", "stageR"]) $(id).style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+  $("viewer").classList.toggle("crisp", view.z >= 2); $("viewer").classList.toggle("side", p.halves);
+  $("zoom").textContent = Math.round(view.z * 100) + "%";
+  const blend = mode === "blend" && !single, slider = mode === "slider" && !single, share = +$("mix").value / 100, held = peek && !p.halves;
+  const edge = Math.min(Math.max(view.split * p.box.width, 0), p.box.width);
+  $("paneR").style.clipPath = slider && !held ? `inset(0 0 0 ${edge}px)` : "none";
+  $("paneR").style.opacity = single || held ? 0 : blend ? share : 1;
+  $("divider").hidden = !slider || held; $("divider").style.left = edge + "px";
+  $("mixbox").style.display = blend ? "flex" : "none";
+  const names = [label(single ? "original" : sel.left), label(sel.right)];
+  $("badgeL").hidden = false; $("badgeR").hidden = single || blend || held;
+  $("badgeL").textContent = blend && !held ? `${names[0]} ${Math.round(100 - share * 100)}% + ${names[1]} ${Math.round(share * 100)}%` : names[0];
+  $("badgeL").disabled = single || p.halves; $("badgeL").classList.toggle("held", held);
+  $("badgeL").style.left = "10px"; $("badgeL").style.maxWidth = blend ? "90%" : p.halves ? `calc(50% - 20px)` : "";
+  $("badgeR").textContent = names[1]; $("badgeR").style.right = "10px";
+  $("mixlabel").textContent = `${Math.round(share * 100)}% ${names[1]}`;
+  $("savewhat").textContent = blend && share > 0 && share < 1 ? `The blend shown: ${$("badgeL").textContent}.` : `The ${label(blend && share === 0 ? sel.left : sel.right)} result.`;
+  marks(job, sel);
+}
+// Outlines of the things in a details result, drawn over the picture where they are.
+function marks(job, sel) {
+  const at = job && drawn ? focused(job, sel) : null, things = at?.v.things || [];
+  const all = at && (at.v.state === "running" || stored("outlines") === "1");
+  const w = +$("viewer").dataset.w, h = +$("viewer").dataset.h;
+  const wanted = things.map((thing, index) => ({thing, index, is: thingState(job, at.name, at.v, index)})).filter(m => !m.thing.whole && (all || m.index === hot || ["checking", "drawing"].includes(m.is)));  // the whole picture needs no outline
+  put($("marks"), wanted.map(m => `<div class="mark ${m.is} ${m.index === hot ? "hot" : ""}"><span>${esc(m.thing.what)}</span></div>`).join(""));
+  wanted.forEach((m, i) => {
+    const [l, t, r, b] = m.thing.box, style = $("marks").children[i].style;
+    style.left = view.x + l * w * view.z + "px"; style.top = view.y + t * h * view.z + "px";
+    style.width = (r - l) * w * view.z + "px"; style.height = (b - t) * h * view.z + "px";
+  });
+}
+function zoomAt(px, py, factor) {
+  const z = Math.min(Math.max(view.z * factor, .02), 16);
+  view.x = px - (px - view.x) * z / view.z; view.y = py - (py - view.y) * z / view.z; view.z = z; view.fitted = false; place();
+}
+function zoomTo([l, t, r, b]) {  // bring one thing to the middle, with room around it
+  const p = pane(), w = +$("viewer").dataset.w, h = +$("viewer").dataset.h;
+  view.z = Math.min(Math.max(Math.min(p.width / ((r - l) * w), p.height / ((b - t) * h)) / 1.8, Math.min(p.width / w, p.height / h) * .98), 4);
+  view.x = p.width / 2 - (l + r) / 2 * w * view.z; view.y = p.height / 2 - (t + b) / 2 * h * view.z; view.fitted = false; place();
+}
+// Where a point on screen falls within the pane it is over.
+function within(event) {
+  const p = pane(), x = event.clientX - p.box.left;
+  return [p.halves && x > p.width ? x - p.width : x, event.clientY - p.box.top];
+}
+$("viewer").addEventListener("wheel", event => {
+  event.preventDefault();
+  zoomAt(...within(event), Math.exp(-event.deltaY * (event.ctrlKey ? .01 : .0015)));
+}, {passive: false});
+const touches = new Map();
+let grab = null;
+$("viewer").addEventListener("pointerdown", event => {
+  if (event.target.id === "badgeL") return;
+  $("viewer").setPointerCapture(event.pointerId);
+  touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+  grab = event.target.id === "divider" ? "divider" : "pan";
+  if (grab === "pan") $("viewer").classList.add("panning");
+});
+$("viewer").addEventListener("pointermove", event => {
+  const last = touches.get(event.pointerId);
+  if (!last) return;
+  const box = $("viewer").getBoundingClientRect();
+  if (touches.size === 2) {
+    const other = [...touches].find(([id]) => id !== event.pointerId)[1];
+    const before = Math.hypot(last.x - other.x, last.y - other.y), after = Math.hypot(event.clientX - other.x, event.clientY - other.y);
+    if (before > 0) zoomAt(...within({clientX: (event.clientX + other.x) / 2, clientY: (event.clientY + other.y) / 2}), after / before);
+  } else if (grab === "divider") {
+    view.split = Math.min(Math.max((event.clientX - box.left) / box.width, 0), 1); place();
+  } else {
+    view.x += event.clientX - last.x; view.y += event.clientY - last.y; view.fitted = false; place();
+  }
+  touches.set(event.pointerId, {x: event.clientX, y: event.clientY});
+});
+for (const type of ["pointerup", "pointercancel"]) $("viewer").addEventListener(type, event => {
+  touches.delete(event.pointerId); if (!touches.size) { grab = null; $("viewer").classList.remove("panning"); }
+});
+$("viewer").addEventListener("dblclick", event => {
+  if (event.target.closest("#doing, #badgeL")) return;
+  if (!view.fitted) return fit();
+  zoomAt(...within(event), 1 / view.z);
+});
+const middle = () => { const p = pane(); return [p.width / 2, p.height / 2]; };
+$("fit").onclick = fit;
+$("actual").onclick = () => zoomAt(...middle(), 1 / view.z);
+new ResizeObserver(() => view.fitted ? fit() : place()).observe($("viewer"));
+function setMode(next, event) { mode = next; stored("mode", mode); if (event.detail) event.currentTarget.blur(); render(); if (view.fitted) fit(); }
+$("modeslider").onclick = event => setMode("slider", event);
+$("modeside").onclick = event => setMode("side", event);
+$("modeblend").onclick = event => setMode("blend", event);
+$("mix").oninput = place;
+// Holding the left image's name, or Space, shows it alone: the quickest way to see what changed.
+function setPeek(on) { if (peek !== on) { peek = on; place(); } }
+$("badgeL").addEventListener("pointerdown", event => { event.stopPropagation(); setPeek(true); });
+for (const type of ["pointerup", "pointerleave", "pointercancel", "blur"]) $("badgeL").addEventListener(type, () => setPeek(false));
+addEventListener("keydown", event => {
+  if (event.key === "Escape" && !event.target.closest("select")) for (const id of popups) $(id).classList.remove("open");  // from the notes box too
+  if (event.target.closest("input, select, textarea") || event.ctrlKey || event.metaKey || event.altKey) return;
+  const job = state.jobs.find(j => j.id === current);
+  if (!job || $("panel").hidden) return;
+  if (event.key === " " && !event.target.closest("button, [role=button]")) { event.preventDefault(); setPeek(true); }
+  else if (event.key.toLowerCase() === "f") fit();
+  else if (event.key === "+" || event.key === "=") zoomAt(...middle(), 1.25);
+  else if (event.key === "-") zoomAt(...middle(), .8);
+  else if (/^[1-9]$/.test(event.key)) {
+    const cards = [...$("results").querySelectorAll("[data-show][data-state=done]")], card = cards[+event.key - 1];
+    if (card) showResult(job, card.dataset.show);
+  }
+});
+addEventListener("keyup", event => { if (event.key === " ") setPeek(false); });
+addEventListener("blur", () => setPeek(false));
+
+// --------------------------------------------------------------- downloads
+function sizes(job, v) {
+  const options = [];
+  for (let s = v.scale; s >= 1; s--) options.push([s, `${s}× · ${job.input.width * s}×${job.input.height * s}`]);
+  const keep = $("size").value;
+  $("size").innerHTML = options.map(([value, text]) => `<option value="${value}">${esc(text)}</option>`).join("");
+  if (options.some(o => String(o[0]) === keep)) $("size").value = keep;
+}
+$("format").onchange = () => $("qualityrow").hidden = $("format").value === "png";
+$("quality").oninput = () => $("qualitylabel").textContent = $("quality").value;
+$("savego").onclick = async () => {
+  const job = state.jobs.find(j => j.id === current);
+  if (!job) return;
+  const sel = choose(job), share = mode === "blend" ? +$("mix").value / 100 : 1;
+  const query = new URLSearchParams({format: $("format").value, quality: $("quality").value, scale: $("size").value});
+  if (share >= 1) query.set("a", sel.right);
+  else if (share <= 0) query.set("a", sel.left);
+  else { query.set("a", sel.left); query.set("b", sel.right); query.set("mix", share); }
+  const button = $("savego"); button.disabled = true; button.innerHTML = `<i class="spin"></i> Preparing…`;
+  try {
+    // The server builds the file and the browser then fetches it itself, straight to disk: a large
+    // download shows its progress among the browser's downloads, and can be resumed if the line drops.
+    const made = await api(`api/jobs/${job.id}/export?${query}`, {method: "POST", slow: true});
+    const link = Object.assign(document.createElement("a"), {href: made.url, download: made.filename});
+    document.body.append(link); link.click(); link.remove();
+    $("savebox").classList.remove("open");
+    const size = made.bytes / 1048576;
+    toast(`Download started: ${made.filename} (${size < 10 ? size.toFixed(1) : Math.round(size)} MB). Your browser shows its progress.`, true);
+  } catch (error) { toast(error.message); }
+  button.disabled = false; button.textContent = "Download";
+};
+
+// ----------------------------------------------------------------- inputs
+$("drop").onclick = () => $("file").click();
+$("drop").onkeydown = event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); $("file").click(); } };
+$("file").onchange = () => { upload([...$("file").files]); $("file").value = ""; };
+let depth = 0;
+addEventListener("dragenter", event => { event.preventDefault(); depth++; document.body.classList.add("dragging"); });
+addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; document.body.classList.remove("dragging"); } });
+addEventListener("dragover", event => event.preventDefault());
+addEventListener("drop", event => {
+  event.preventDefault(); depth = 0; document.body.classList.remove("dragging");
+  const files = [...event.dataTransfer.files].filter(f => f.type.startsWith("image/") || !f.type);
+  if (files.length) upload(files); else toast("Drop an image file.");
+});
+addEventListener("paste", event => {
+  const files = [...event.clipboardData.files].filter(f => f.type.startsWith("image/"));
+  if (files.length) { event.preventDefault(); upload(files); }
+});
+poll();
+</script>
+</body>
+</html>

@@ -7,7 +7,8 @@ its settings. The [quick start](../README.md#quick-start) shows these together.
 
 Run the container with `network_mode: host`. Lemonade then listens directly on
 the host, on port 13305 unless you change it, and can reach the
-[container backends](container-backends.md) it starts.
+[container backends](container-backends.md) it starts. [Zest](zest.md), the
+upscaling page, listens on port 13306.
 
 Other containers reach the server through the host gateway:
 
@@ -18,8 +19,8 @@ Other containers reach the server through the host gateway:
     # then use http://host.docker.internal:13305
 ```
 
-A bridge network with `ports: ["13305:13305"]` still works if you only use
-native backends. Container backends will not load on it; `preflight` says so.
+A bridge network with `ports: ["13305:13305", "13306:13306"]` still works if you
+only use native backends. Container backends will not load on it; `preflight` says so.
 
 ## Volumes
 
@@ -89,6 +90,7 @@ such as Gufo, can still open the GPU. `preflight` checks the nodes.
 | `LEMONADE_CONTAINER_ENV` | `GPU_MAX_HW_QUEUES` | Names of variables to forward from this container into container backends, separated by spaces or commas. |
 | `LEMONADE_FASTPULL_STREAMS` | `8` | Connections per file for `fastpull`. |
 | `LEMONADE_BACKEND_DIR` | `/root/.cache/lemonade/bin` | Where the shell tools look for installed backends. |
+| `ZEST_PORT` | `13306` | Port for [Zest](zest.md), the upscaling page. `off` leaves it out. Its other settings are listed [there](zest.md#settings). |
 
 Lemonade itself no longer reads `LEMONADE_HOST` or `LEMONADE_PORT`. The
 entrypoint passes them to the server as `--host` and `--port`, where they
