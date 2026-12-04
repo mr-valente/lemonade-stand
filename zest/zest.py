@@ -793,12 +793,16 @@ def parse_scene(text: str) -> str:
 
 
 def redraw_prompt(what: str, scene: str = "") -> str:
-    """What the editing model is told when shown a close-up of a thing, or, with no `what`, a stretch of the
-    whole picture. `scene` is what the whole photograph shows, and is told only with the whole picture: told
-    that a close-up of one face comes from a group of eleven, the editing model draws eleven faces in it."""
+    """What the editing model is told when shown a close-up of a thing, the whole picture (`what` is WHOLE),
+    or, with no `what`, a stretch of it. `scene` is what the whole photograph shows, and is told only with
+    the whole picture. Told what the photograph shows while shown part of it, the editing model draws all of
+    it there: eleven faces in a close-up of one face from a group of eleven, and four people in a stretch
+    of curtain beside a group of four."""
+    if what == WHOLE:
+        return REDRAW_WHOLE.format(scene=REDRAW_SCENE.format(scene=scene) if scene else "")
     if what:
         return REDRAW.format(what=what)
-    return REDRAW_WHOLE.format(scene=REDRAW_SCENE.format(scene=scene) if scene else "")
+    return REDRAW_WHOLE.format(scene="")
 
 
 def parse_things(text: str, size: tuple[int, int]) -> list[tuple[tuple[float, float, float, float], str]]:
@@ -956,6 +960,8 @@ def redraw_thing(result: Image.Image, colour: Image.Image, blurry: Image.Image, 
             raise UserError("Cancelled.")
         attempt(number)
         painted = register(paint(close_up, spot["what"]), close_up)
+        if strayed(painted, close_up):
+            continue  # it drew something else
         if reduced:
             drawn, kept, was, now = painted, painted, close_up.crop(shown), painted.crop(shown)
         else:
@@ -1219,6 +1225,32 @@ def register(drawn: Image.Image, shown: Image.Image) -> Image.Image:
     return best
 
 
+# A redraw can also be of something else. Told what the whole photograph
+# showed while shown a stretch of it, the editing model drew all of it again
+# there, small, and the fine detail of those strangers, laid over the
+# photograph, showed through as faces and hands where there were none. By
+# their broad shapes, 79 good redraws of things and pictures followed what
+# they were shown at 0.80 or more (a blurry life ring drawn as a clear one;
+# all others 0.95 or more), and six of a whole scene drawn into a stretch at
+# 0.20 to 0.51.
+
+STRAY = 0.65         # a redraw that follows what it was shown less closely than this drew something else
+STRAY_SHAPES = 64    # broad shapes are what is left of a picture blurred by this share of its longer side
+STRAY_CONTRAST = 8   # grey levels of broad light and dark below which a redraw shows nothing to be taken for anything
+
+
+def strayed(drawn: Image.Image, shown: Image.Image) -> bool:
+    """Whether a redraw, lined up with what it was shown, has broad shapes of its own: is of something else."""
+    radius = max(shown.size) / STRAY_SHAPES
+    luma = lambda im: np.asarray(im.convert("L").filter(ImageFilter.GaussianBlur(radius)), dtype=np.float32)
+    a, b = luma(shown), luma(drawn.resize(shown.size, Image.LANCZOS))
+    if b.std() < STRAY_CONTRAST:
+        return False  # too even to show anything: if it is no redraw at all, that is found otherwise
+    if a.std() < 1e-3:
+        return True
+    return float(np.corrcoef(a.ravel(), b.ravel())[0, 1]) < STRAY
+
+
 def _fade(size: tuple[int, int], left: int, top: int) -> Image.Image | None:
     """A paste mask that joins a stretch to those already there, which it runs `left` and `top` pixels over.
 
@@ -1256,7 +1288,9 @@ def redraw_whole(base: Image.Image, source: Image.Image, paint, tries: int = 1, 
                  enlarge=None, blur: float | None = None, spots=(), choices: dict | None = None) -> Image.Image | None:
     """Redraw all of `base`, an upscale of `source`, as one photograph; None if no redraw was usable.
 
-    `paint(close_up, "")` returns a stretch of the picture redrawn. Each
+    `paint(close_up, what)` returns a stretch of the picture redrawn; `what`
+    is WHOLE when the stretch is all of the picture, which alone may be told
+    what the picture shows, and empty when it is part of it. Each
     stretch is painted `tries` times and the redraw closest to the original's
     pixels is kept. As with a thing, a redraw supplies only what is finer than
     the original recorded (`soft` is its blur, in its own pixels) and the
@@ -1297,7 +1331,9 @@ def redraw_whole(base: Image.Image, source: Image.Image, paint, tries: int = 1, 
             if cancelled():
                 raise UserError("Cancelled.")
             attempt(index, len(pieces), number)
-            painted = register(paint(close_up, ""), close_up)
+            painted = register(paint(close_up, WHOLE if len(pieces) == 1 else ""), close_up)
+            if strayed(painted, close_up):
+                continue  # it drew something else
             if _fine_detail(_keep_structure(painted, small, fine)) < DETAIL_GAIN * _fine_detail(small):
                 continue  # it came back blurrier than the upscale: the redraw failed
             usable.append((_departure(painted, original, (0, 0, *canvas)), painted))

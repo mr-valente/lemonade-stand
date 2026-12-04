@@ -187,9 +187,13 @@ Two things narrow the guess.
 
 A close-up is told only what the thing in it is, in the vision model's words:
 *face of a middle-aged Chinese man*. Sharpen's redraw of the whole picture is
-told the whole account of the scene. Telling a close-up about the scene was
-tried and does harm: told that a face came from a group of eleven men, the
-editing model drew a small group of men around it.
+told the whole account of the scene when it is redrawn in one go, as a small
+picture is. Telling a part of the picture about the scene does harm: told that
+a face came from a group of eleven men, the editing model drew a small group of
+men around it, and told that a large photo of four people showed four people,
+it drew four strangers into each of the 36 parts it was redrawn in, curtain and
+all. So a close-up, or a part of a larger picture, is not told the scene; your
+notes reach the things in it through their descriptions.
 
 The notes are kept with the picture and offered again the next time. The list
 beside a result shows what the vision model made of the picture, *Taken to
@@ -368,6 +372,15 @@ undoes it. On one stretch of a sharp photo that took a redraw from 882 to 158
 by the measure used to choose between redraws (lower is closer to the
 original), and removed the outline.
 
+A redraw of something else is not used at all. Zest compares its broad light
+and dark with what the editing model was shown: 79 good redraws of things and
+whole pictures matched at 0.80 or more (0.95 or more for all but a blurry life
+ring drawn as a clear one), and six that drew a whole new scene matched at 0.51
+or less, so a redraw below 0.65 is thrown away and that part of the picture
+keeps the upscale. Such a redraw is otherwise hard to see: only its fine
+detail is let in, so the result looks like the photo with faint strangers'
+faces and hands in it.
+
 ## Sharpening a soft or small photo
 
 Restore details repairs small things an upscale got wrong and leaves the rest
@@ -395,12 +408,12 @@ editing model, as Restore details does. Then:
 
 1. The vision model says what the photograph shows and lists what is in it.
 2. The editing model redraws the whole picture in focus. It is shown the
-   original, enlarged and as blurry as it is, and told what it shows. A small
-   picture is redrawn in one go, which is what gives every part of it the same
-   look. A larger one is redrawn in overlapping parts, joined by a short
-   fade in the middle of what they share; each takes in about 500 pixels of
-   the original each way, more if it is soft, and is brought to full size by
-   the upscaling model that made the result.
+   original, enlarged and as blurry as it is. A small picture is redrawn in
+   one go, which is what gives every part of it the same look, and is told
+   what it shows. A larger one is redrawn in overlapping parts, joined by a
+   short fade in the middle of what they share; each takes in about 500
+   pixels of the original each way, more if it is soft, and is brought to
+   full size by the upscaling model that made the result.
 3. The vision model looks again at the things that redraw had too few pixels
    to draw well: those it gave fewer than about 56 across, such as the faces
    in a crowd. One that still looks wrong is redrawn from a close-up of its

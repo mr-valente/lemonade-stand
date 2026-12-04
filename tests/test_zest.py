@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "zest"))
 import zest  # noqa: E402
@@ -72,7 +72,7 @@ class FakeLemonade(BaseHTTPRequestHandler):
     helpers = True
     second_painter = False
     extra: list = []      # more entries for the model list
-    varied = False        # redraws come back as noise, different every time
+    varied = False        # redraws come back grainy, different every time
     painted = 0
     two_things = ('[{"left": 300, "top": 200, "right": 500, "bottom": 500, "what": "a small dog"}, '
                   '{"left": 0, "top": 0, "right": 999, "bottom": 999, "what": "a street"}]')
@@ -113,7 +113,8 @@ class FakeLemonade(BaseHTTPRequestHandler):
             FakeLemonade.prompts.append(fields[b"prompt"].decode())
             FakeLemonade.painted += 1
             if self.varied:
-                drawn = Image.merge("RGB", [Image.effect_noise((width, height), 40 + 10 * (FakeLemonade.painted % 3))] * 3)
+                shown = raw[raw.index(b"Content-Type: image/png\r\n\r\n") + 27:raw.rindex(b"\r\n--")]
+                drawn = grainy(Image.open(io.BytesIO(shown)).resize((width, height)), 40 + 10 * (FakeLemonade.painted % 3))
             else:
                 drawn = Image.new("RGB", (width, height), "white")
             return self._reply(200, {"data": [{"b64_json": base64.b64encode(encoded(drawn)).decode()}]})
@@ -177,6 +178,12 @@ class ReadImage(unittest.TestCase):
         with self.assertRaises(zest.UserError) as caught:
             zest.read_image(encoded(photo(96, 64)), 1000)
         self.assertIn("too large", str(caught.exception))
+
+
+def grainy(close_up: Image.Image, sigma: float) -> Image.Image:
+    """A "redraw" of a close-up: the same picture with fine grain of its own, different every time."""
+    return ImageChops.add(close_up.convert("RGB"), Image.merge("RGB", [Image.effect_noise(close_up.size, sigma)] * 3),
+                          offset=-128)
 
 
 def noisy(im: Image.Image, sigma: float, seed=3) -> Image.Image:
@@ -1069,7 +1076,7 @@ class EndToEnd(unittest.TestCase):
 
         def paint(close_up, what):
             seen.append((close_up.size, what, close_up.getpixel((384, 384))[0], close_up.getpixel((20, 20))[0]))
-            return Image.merge("RGB", [Image.effect_noise(close_up.size, 90)] * 3)
+            return grainy(close_up, 90)
 
         asked = []
         needs = lambda close_up, what: asked.append((what, close_up.getpixel((5, 5))[0])) or True
@@ -1079,7 +1086,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((drawn, left, asked), (["a dog"], [], [("a dog", 0)]))
         self.assertEqual(seen, [((768, 768), "a dog", 255, 0)])
         changed = np.asarray(out.convert("L")).astype(int) > 8
-        self.assertTrue(changed[130:270, 130:270].mean() > 0.3)   # detail arrived on the dog
+        self.assertTrue(changed[130:270, 130:270].mean() > 0.2)   # detail arrived on the dog
         self.assertFalse(changed[:60, :].any())                     # and not around it
         self.assertFalse(changed[:, 340:].any())
 
@@ -1112,9 +1119,9 @@ class EndToEnd(unittest.TestCase):
             return close_up.filter(ImageFilter.UnsharpMask(12, 400))
 
         out = zest.redraw_whole(base, soft, paint, tries=2, attempt=lambda *at: heard.append(at), soft=2.0)
-        # One stretch takes in all of a small picture. The painter is shown
-        # the original enlarged, in which there is no blot, and nothing names a thing.
-        self.assertEqual(seen, [("", (1024, 768), soft.resize((1024, 768), Image.BICUBIC).getpixel((512, 384))[0])] * 2)
+        # One stretch takes in all of a small picture, and the painter is told
+        # it is the whole picture. It is shown the original enlarged, in which there is no blot.
+        self.assertEqual(seen, [(zest.WHOLE, (1024, 768), soft.resize((1024, 768), Image.BICUBIC).getpixel((512, 384))[0])] * 2)
         self.assertEqual(heard, [(0, 1, 0), (0, 1, 1)])
         before, after = (np.asarray(im.convert("L")).astype(np.float32) for im in (base, out))
         steep = lambda v: float(np.abs(np.diff(v[:250], axis=1)).mean())
@@ -1126,13 +1133,33 @@ class EndToEnd(unittest.TestCase):
         with self.assertRaises(zest.UserError):
             zest.redraw_whole(base, soft, paint, cancelled=lambda: True)
 
+    def test_a_redraw_of_something_else_is_not_used(self):
+        # Told what the whole photograph showed while shown a stretch of it, the editing model drew all
+        # of it there. A redraw that follows what it was shown is used; one of something else is not.
+        soft = photo(200, 150).filter(ImageFilter.GaussianBlur(1))
+        base = soft.resize((800, 600), Image.BICUBIC)
+        sharpen = lambda close_up, what: close_up.filter(ImageFilter.UnsharpMask(12, 400))
+        other = lambda close_up, what: photo(*close_up.size, seed=7).filter(ImageFilter.UnsharpMask(12, 400))
+        shown = soft.resize((1024, 768), Image.BICUBIC)
+        self.assertFalse(zest.strayed(sharpen(shown, ""), shown))
+        self.assertTrue(zest.strayed(other(shown, ""), shown))
+        # Too even to be taken for anything, as a blank or a grain is: other checks see to those.
+        self.assertFalse(zest.strayed(Image.new("RGB", shown.size, "white"), shown))
+        self.assertFalse(zest.strayed(noisy(Image.new("RGB", shown.size, "gray"), 50), shown))
+        self.assertIsNotNone(zest.redraw_whole(base, soft, sharpen, soft=2.0))
+        self.assertIsNone(zest.redraw_whole(base, soft, other, soft=2.0))
+        spot, colour = {"what": "a face", "box": (0.4, 0.4, 0.5, 0.5)}, base.convert("RGB")
+        self.assertIsNotNone(zest.redraw_thing(colour, colour, soft, spot, sharpen))
+        self.assertIsNone(zest.redraw_thing(colour, colour, soft, spot, other))
+
     def test_a_large_picture_is_redrawn_in_stretches_and_each_is_enlarged(self):
         soft = photo(1500, 600).filter(ImageFilter.GaussianBlur(2))
         base = soft.resize((6000, 2400), Image.BICUBIC)
-        painted, enlarged, heard = [], [], []
+        painted, enlarged, heard, told = [], [], [], set()
 
         def paint(close_up, what):
             painted.append(close_up.size)
+            told.add(what)
             return close_up.filter(ImageFilter.UnsharpMask(12, 400))
 
         def enlarge(image):
@@ -1146,6 +1173,8 @@ class EndToEnd(unittest.TestCase):
         pieces = zest.frame_pieces(base.size, 2048)
         self.assertEqual((len(pieces), painted, enlarged), (4, [(880, 1024)] * 4, [(880, 1024)] * 4), pieces)
         self.assertEqual(heard[:2], [(0, 4, 0), (0, 4, -1)])
+        # Each stretch is part of the picture, so none is told what the whole of it shows.
+        self.assertEqual(told, {""})
         before, after = (np.asarray(im.convert("L")).astype(np.float32) for im in (base, out))
         self.assertGreater(float(np.abs(np.diff(after, axis=1)).mean()), float(np.abs(np.diff(before, axis=1)).mean()) * 1.2)
         # Where two stretches meet there is no step: the picture is as smooth across the join as beside it.
@@ -1164,9 +1193,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(zest.clean_notes('  Everyone here is "Chinese".\n\tTaken in 1979. ' + "x" * 900)[:48],
                          "Everyone here is 'Chinese'. Taken in 1979. xxxxxx"[:48])
         self.assertEqual((zest.clean_notes(None), len(zest.clean_notes("x" * 900))), ("", zest.NOTES_LENGTH))
-        thing, whole = zest.redraw_prompt("a face", "A wedding."), zest.redraw_prompt("", "A wedding.")
+        thing, whole = zest.redraw_prompt("a face", "A wedding."), zest.redraw_prompt(zest.WHOLE, "A wedding.")
         self.assertIn("It shows: A wedding. Re-photograph", whole)
         self.assertNotIn("close-up", whole)
+        # Nor is a stretch of a picture redrawn in several: told the scene, the painter draws all of it in each.
+        part = zest.redraw_prompt("", "A wedding.")
+        self.assertEqual(part, zest.redraw_prompt(zest.WHOLE))
+        self.assertNotIn("wedding", part)
         # A close-up is told what the thing is and no more: told of the wedding, the painter draws a wedding in it.
         self.assertIn("close-up of a face", thing)
         self.assertNotIn("wedding", thing)
@@ -1178,7 +1211,7 @@ class EndToEnd(unittest.TestCase):
 
         def paint(close_up, what):
             seen.append((close_up.getpixel((384, 384))[0], close_up.getpixel((20, 20))[0]))
-            return Image.merge("RGB", [Image.effect_noise(close_up.size, 90)] * 3)
+            return grainy(close_up, 90)
 
         needs = lambda close_up, what: asked.append(close_up.getpixel((5, 5))[0]) or True
         out, drawn, left = zest.restore_details(base, source, [((0.3, 0.3, 0.7, 0.7), "a dog")], paint, needs, under=under)
@@ -1204,10 +1237,13 @@ class EndToEnd(unittest.TestCase):
         # With a redraw of the whole picture under it, a thing is levelled to that.
         base, source = Image.new("RGB", (400, 400), "gray"), Image.new("RGB", (100, 100), "gray")
         under = blocks(400).filter(ImageFilter.GaussianBlur(2))
-        paint = lambda close_up, what: blocks(768)
+        # A crisp redraw of the grey, with fine detail and nothing broad of its own.
+        paint = lambda close_up, what: blocks(1536).resize((768, 768), Image.NEAREST)
         thing, at = [((0.3, 0.3, 0.7, 0.7), "a dog")], (140, 140, 260, 260)
-        free, _, _ = zest.restore_details(base, source, thing, paint, soft=3.0)
-        held, _, _ = zest.restore_details(base, source, thing, paint, soft=3.0, under=under)
+        free, drawn, _ = zest.restore_details(base, source, thing, paint, soft=3.0)
+        self.assertEqual(drawn, ["a dog"])
+        held, drawn, _ = zest.restore_details(base, source, thing, paint, soft=3.0, under=under)
+        self.assertEqual(drawn, ["a dog"])
         self.assertGreater(blur(held.crop(at)), 1.5 * blur(free.crop(at)))
 
     def test_only_what_the_whole_picture_had_too_few_pixels_for_is_looked_at_again(self):
@@ -1226,7 +1262,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(zest.frame_scale((8000, 6000), zest.frame_reach(4.0, 2.0)), 0.25)   # a soft one, at a quarter
         # Those with pixels enough are neither asked about nor redrawn, and the others are counted without them.
         base, asked, painted, heard, told = Image.new("RGB", size, "gray"), [], [], [], []
-        paint = lambda close_up, what: painted.append(what) or Image.merge("RGB", [Image.effect_noise(close_up.size, 90)] * 3)
+        paint = lambda close_up, what: painted.append(what) or grainy(close_up, 90)
         needs = lambda close_up, what: asked.append(what) or True
         _, drawn, left = zest.restore_details(base, base.resize((400, 400)), things, paint, needs, every=True, under=base,
                                               skip={0, 1}, watch=lambda index, state, detail=None: heard.append((index, state)),
