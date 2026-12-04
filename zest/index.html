@@ -101,7 +101,7 @@ main > aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .0
 .res.shown .pick { font-weight: 600; }
 .res.left { border-color: var(--dim); }
 .res.error .pick small, .res.cancelled .pick small { color: var(--bad); }
-.res .star { color: var(--accent); }
+.res .star, #sharpen .star { color: var(--accent); }
 .res .side { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); }
 
 .pop { position: relative; }
@@ -199,6 +199,13 @@ main > aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .0
 #thinglist .is.bad { color: var(--bad); }
 #thinglist .act { display: flex; align-items: center; gap: 4px; }
 #thinglist .act button { padding: 3px 8px; font-size: 12.5px; }
+#thinglist .picks { grid-column: 2 / 4; display: flex; align-items: center; gap: 5px; }
+#thinglist .picks button { position: relative; width: 40px; height: 40px; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: var(--check); }
+#thinglist .picks button.on { border-color: var(--accent-bg); }
+#thinglist .picks button:hover:not(:disabled):not(.on) { border-color: var(--dim); }
+#thinglist .picks img { display: block; width: 100%; height: 100%; }
+#thinglist .picks .spin { position: absolute; inset: 0; margin: auto; }
+#thinglist .picks small { color: var(--dim); font-size: 12px; }
 #thinglist .plainlist { display: block; cursor: default; padding: 6px 8px; }
 #thinglist .plainlist:hover { background: none; }
 .switch { position: relative; width: 34px; height: 20px; border-radius: 999px; background: var(--line); border: none; padding: 0; flex: none; transition: background .15s; }
@@ -402,6 +409,7 @@ let view = {z: 1, x: 0, y: 0, split: .5, fitted: true}, drawn = "", peek = false
 const pick = {};      // per image: what is on the right and on the left of the viewer
 const seen = {};      // the last known state of each result, to notice when one finishes
 let switching = null; // redraws being switched on or off: {job, name, off, timer, sending}
+let picking = null;   // another try of a thing being put in: {job, name, index, number}
 let tries = 0;        // redraws of each thing chosen in the options; 0 until the server says its default
 let strength = "";    // how much of each redraw is let in: gentle, normal or strong
 const noted = {};     // what has been typed about each image and not yet sent, by job id
@@ -733,10 +741,12 @@ function renderOptions(job, sel) {
     if (box.dataset.job !== job.id) { box.dataset.job = job.id; box.value = noted[job.id] ?? job.notes ?? ""; }
   }
   const all = document.querySelector("[name=dscope]:checked").value === "all";
-  $("dtime").textContent = `About half a minute to look at the picture, then ${all ? "" : "20 to 30 seconds to check each thing and "}${15 * tries} to ${20 * tries} seconds to redraw one. `
+  $("dtime").textContent = `A minute or two to look at the picture the first time, then ${all ? "" : "a few seconds to half a minute to check each thing and "}${15 * tries} to ${20 * tries} seconds to redraw one. `
     + "A crowded photo can take half an hour. It carries on if you close this page.";
-  $("stime").textContent = `About half a minute to look at the picture and ${15 * tries} to ${25 * tries} seconds to redraw it (longer for a large one, which is done in parts). Then 20 seconds to check each very small thing, and as long as the picture took for each that needs a closer redraw. It carries on if you close this page.`;
+  $("stime").textContent = `A minute or two to look at the picture the first time, and ${15 * tries} to ${25 * tries} seconds to redraw it (longer for a large one, which is done in parts). Then a few seconds to half a minute to check each very small thing, and as long as the picture took for each that needs a closer redraw. It carries on if you close this page.`;
   const blur = job.analysis.blur, small = Math.max(job.input.width, job.input.height) < SMALL;
+  // The way to go for a soft or small photo is marked, as Auto's model is.
+  put($("sharpen"), `${blur >= SOFT || small ? `<span class="star" title="Suggested for this image">★</span> ` : ""}Sharpen…`);
   $("ssoft").textContent = blur >= SOFT ? `This photo measures as soft: blurred by about ${blur.toFixed(1)} pixels. That is what Sharpen is for.`
     : small ? `This photo is small (${job.input.width} × ${job.input.height}), so most of what an enlargement shows has to be drawn in. Sharpen draws it evenly, over the whole picture.`
     : "This photo is sharp for its size, so Sharpen has little to add and will mostly swap one rendering of its fine detail for another. If it is small things that look wrong, use Restore details.";
@@ -773,19 +783,31 @@ function thingState(job, name, v, index) {  // what is on the switch counts unti
   if (switching && switching.job === job.id && switching.name === name && ["redrawn", "off"].includes(thing.state)) return switching.off.has(index) ? "off" : "redrawn";
   return thing.state;
 }
+// What became of the things, in a few words: a sharpening redraws them all with the whole picture.
+function tally(job, name, v) {
+  const states = v.things.map((t, i) => t.whole ? "" : thingState(job, name, v, i)), n = state => states.filter(s => s === state).length;
+  const whole = v.things[0]?.whole ? thingState(job, name, v, 0) : "";
+  const parts = whole ? [whole === "redrawn" ? `${n("part")} with the whole picture` : "the whole picture switched off", `${n("redrawn")} redrawn close up`]
+    : [`${n("redrawn")} redrawn`];
+  const rest = states.filter(s => s && s !== "redrawn" && !(whole && s === "part")).length;
+  return [...parts, `${rest} left alone`].filter(part => !/^0 /.test(part)).join(" · ");
+}
 function renderThings(job, sel) {
   const at = focused(job, sel);
   $("things").hidden = !at;
   if (!at) return;
   const {name, v} = at, things = v.things || [], running = v.state === "running", task = v.task || {};
-  const held = running || going(task) || (switching && switching.sending);
-  const count = state => things.filter((t, i) => thingState(job, name, v, i) === state).length;
+  const held = running || going(task) || (switching && switching.sending) || !!picking;
   $("thingshead").innerHTML = running ? `<i class="spin"></i>${sharp(name) ? "Sharpening" : "Restoring details"}`
-    : switching && switching.name === name ? `<i class="spin"></i>Applying…`
-    : v.things ? `${count("redrawn")} redrawn · ${things.length - count("redrawn")} left alone` : `${(v.details?.redrawn || []).length} redrawn · ${(v.details?.left || []).length} left alone`;
+    : (switching && switching.name === name) || (picking && picking.name === name) ? `<i class="spin"></i>Applying…`
+    : v.things ? tally(job, name, v) : `${(v.details?.redrawn || []).length} redrawn · ${(v.details?.left || []).length} left alone`;
   const o = v.options;
   $("thingshow").textContent = o ? `${{all: "Every small thing", sharp: "The whole picture, then what still looks wrong"}[o.scope] || "Only what went wrong"} · ${o.tries} redraw${o.tries > 1 ? "s" : ""} of each${o.strength && o.strength !== "normal" ? " · " + o.strength : ""} · ${o.painter}` : "";
-  $("thingsfoot").textContent = "What is redrawn is plausible detail that fits the pixels, not detail recovered from them. Switch a redraw off if it drifted from the original."
+  const wholeOn = things[0]?.whole && thingState(job, name, v, 0) === "redrawn";
+  const choosable = thing => thing.tries > 1 && (thing.layer === "own" || wholeOn);
+  $("thingsfoot").textContent = "What is redrawn is plausible detail that fits the pixels, not detail recovered from them. "
+    + (things.some(choosable) && !running ? "Each thing was drawn more than once: the outlined small picture is the try in use. Click another to use it. " : "")
+    + "Switch a redraw off if it drifted from the original."
     + (sharp(name) ? "" : " If the redrawn things stand out from the rest of the picture, Sharpen redraws all of it evenly.");
   // What the vision model made of the picture, with the notes worked in; it described each thing with that in mind.
   $("thingsscene").hidden = !v.scene && !o?.notes;
@@ -812,12 +834,18 @@ function renderThings(job, sel) {
       : is === "redrawn" ? ["Redrawn", "good"] : is === "off" ? ["Redraw switched off", ""]
       : is === "left" ? ["Came out well: left alone", ""] : is === "part" ? ["With the whole picture", ""] : ["No usable redraw: left alone", ""];
     const queued = going(task) && task.index === index;
+    // The tries kept of it, to choose from: those of its own close-up, or those of the whole picture.
+    const tries = !running && choosable(thing) && !["waiting", "checking", "drawing"].includes(is) && !queued
+      ? `<div class="picks" role="group" aria-label="Tries of ${esc(thing.what)}">${Array.from({length: thing.tries}, (_, number) => {
+          const mine = picking && picking.name === name && picking.index === index, on = mine ? picking.number === number : thing.pick === number;
+          return `<button data-pick="${number}" class="${on ? "on" : ""}" ${held ? "disabled" : ""} aria-pressed="${on}" title="Try ${number + 1} of ${thing.tries}${number === thing.auto ? ": the closest to the original" : ""}${on ? ", in use" : ""}"><img src="api/jobs/${job.id}/try/${encodeURIComponent(name)}/${index}/${number}?v=${thing.tried || 0}" alt="Try ${number + 1}">${mine && on ? `<i class="spin"></i>` : ""}</button>`;
+        }).join("")}${thing.pick !== thing.auto ? `<small>try ${thing.pick + 1}, your choice</small>` : ""}</div>` : "";
     const controls = running || !("base" in v) ? "" : queued ? `<button data-untask="1" title="Cancel this redraw">Cancel</button>`
       : (["redrawn", "off"].includes(is) ? `<button class="switch" role="switch" aria-checked="${is === "redrawn"}" data-switch="${index}" ${held ? "disabled" : ""} title="${is === "redrawn" ? "Using the redraw. Switch off to go back to the plain upscale here." : "Using the plain upscale here. Switch on to use the redraw."}" aria-label="Use the redraw of ${esc(thing.what)}"></button>` : "")
         + `<button data-redo="${index}" ${held ? "disabled" : ""} title="${["redrawn", "off"].includes(is) ? "Redraw it again: each redraw comes out differently" : is === "part" ? "Redraw it from a close-up of its own. It may then match the rest less well." : "Redraw it anyway"}">${["redrawn", "off"].includes(is) ? "Again" : "Redraw"}</button>`;
     return `<li data-thing="${index}" class="${index === hot ? "hot" : ""}" title="${failed ? "" : "Click to look at it closely"}"><div class="crop" style="${crop}"></div>
       <div style="min-width:0"><div class="what" title="${esc(thing.what)}">${esc(thing.what)}</div><div class="is ${tone}" ${failed ? `title="${esc(note)}"` : ""}>${failed ? esc(note) : note}</div></div>
-      <div class="act">${controls}</div></li>`;
+      <div class="act">${controls}</div>${tries}</li>`;
   }).join(""));
 }
 $("thinglist").onclick = event => {
@@ -825,6 +853,7 @@ $("thinglist").onclick = event => {
   if (!at) return;
   const path = extra => `api/jobs/${job.id}/${extra}`, name = encodeURIComponent(at.name);
   if (button?.dataset.switch) return flip(job, at, +button.dataset.switch);
+  if (button?.dataset.pick) return pickTry(job, at, +row.dataset.thing, +button.dataset.pick);
   if (button?.dataset.redo) return act(path(`redo?variant=${name}&index=${button.dataset.redo}`), {}, button);
   if (button?.dataset.untask) return act(path(`cancel?variant=${name}`), {}, button);
   if (row) { hot = +row.dataset.thing; zoomTo(at.v.things[hot].box); render(); }
@@ -832,6 +861,15 @@ $("thinglist").onclick = event => {
 $("thinglist").onmouseover = event => { const row = event.target.closest("[data-thing]"), index = row ? +row.dataset.thing : -1; if (index !== hot) { hot = index; place(); } };
 $("thinglist").onmouseleave = () => { hot = -1; place(); };
 $("outlines").onchange = () => { stored("outlines", $("outlines").checked ? "1" : "0"); place(); };
+// Putting another try of a thing in rebuilds the result too; the list waits for it.
+async function pickTry(job, at, index, number) {
+  if (picking || at.v.things[index].pick === number) return;
+  picking = {job: job.id, name: at.name, index, number}; render();
+  try { merge(await api(`api/jobs/${job.id}/pick?variant=${encodeURIComponent(at.name)}&index=${index}&try=${number}`, {method: "POST", slow: true})); }
+  catch (error) { toast(error.message); }
+  picking = null;
+  poll();
+}
 // Switching redraws on and off rebuilds the result, which takes a few seconds for a large one, so quick changes go together.
 function flip(job, at, index) {
   if (!switching || switching.job !== job.id || switching.name !== at.name)

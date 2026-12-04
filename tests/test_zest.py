@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "zest"))
 import zest  # noqa: E402
@@ -71,6 +71,9 @@ class FakeLemonade(BaseHTTPRequestHandler):
 
     helpers = True
     second_painter = False
+    extra: list = []      # more entries for the model list
+    varied = False        # redraws come back as noise, different every time
+    painted = 0
     two_things = ('[{"left": 300, "top": 200, "right": 500, "bottom": 500, "what": "a small dog"}, '
                   '{"left": 0, "top": 0, "right": 999, "bottom": 999, "what": "a street"}]')
     things = two_things
@@ -89,6 +92,7 @@ class FakeLemonade(BaseHTTPRequestHandler):
                         {"id": "Image-Edit", "labels": ["image", "edit"], "checkpoint": "repo:edit", "size": 16.0}]
             if self.second_painter:
                 entries += [{"id": "Qwen-Image-Big", "labels": ["image", "edit"], "checkpoint": "repo:qi", "size": 40.0}]
+            entries += self.extra
         entries.append({"id": "pith", "labels": ["upscaling", "image"], "checkpoint": f"repo:{MODELS[0]}"})  # an alias
         self._reply(200, {"data": entries})
 
@@ -107,8 +111,12 @@ class FakeLemonade(BaseHTTPRequestHandler):
             width, height = map(int, fields[b"size"].split(b"x"))
             FakeLemonade.calls.append((fields[b"model"].decode(), (width, height)))
             FakeLemonade.prompts.append(fields[b"prompt"].decode())
-            white = encoded(Image.new("RGB", (width, height), "white"))
-            return self._reply(200, {"data": [{"b64_json": base64.b64encode(white).decode()}]})
+            FakeLemonade.painted += 1
+            if self.varied:
+                drawn = Image.merge("RGB", [Image.effect_noise((width, height), 40 + 10 * (FakeLemonade.painted % 3))] * 3)
+            else:
+                drawn = Image.new("RGB", (width, height), "white")
+            return self._reply(200, {"data": [{"b64_json": base64.b64encode(encoded(drawn)).decode()}]})
         request = json.loads(raw)
         im = Image.open(io.BytesIO(base64.b64decode(request["image"])))
         FakeLemonade.calls.append((request["model"], im.size))
@@ -718,24 +726,122 @@ class EndToEnd(unittest.TestCase):
             self.assertIn("close-up of a small dog", FakeLemonade.prompts[0])
             self.assertNotIn("Lisbon", FakeLemonade.prompts[0])
             # The redraw of the whole picture is told the scene, first time and when it is redrawn again.
+            # A run without notes asks without them.
             FakeLemonade.prompts.clear()
+            FakeLemonade.asked.clear()
             sharp, variant = self.details(job["id"], base="LSDIR-4x-TheNoise", scope="sharp", tries=1)
             self.assertIn("It shows: A dog on a street in Lisbon in 1975. Re-photograph", FakeLemonade.prompts[0])
+            self.assertEqual(len(FakeLemonade.asked), 1)
+            self.assertNotIn("says this about it", FakeLemonade.asked[0])
             FakeLemonade.prompts.clear()
             self.json("POST", f"/api/jobs/{job['id']}/redo?variant={sharp}&index=0")
             self.wait(job["id"])
             self.assertIn("It shows: A dog on a street in Lisbon in 1975.", FakeLemonade.prompts[0])
-            # A run without notes asks without them, and clears those kept with the picture.
+            # The vision model is asked once for each result and set of notes: another run with the
+            # same notes, of either kind, goes by its answer. Empty notes clear those kept with the picture.
             FakeLemonade.asked.clear()
             _, job = self.json("POST", f"/api/jobs/{job['id']}/details?base=LSDIR-4x-TheNoise&tries=1", b'{"notes": ""}')
             other = list(job["variants"])[-1]
             self.assertEqual(job["notes"], "")
-            self.assertNotIn("notes", self.wait(job["id"])["variants"][other]["options"])
-            self.assertNotIn("says this about it", FakeLemonade.asked[0])
+            done = self.wait(job["id"])["variants"][other]
+            self.assertNotIn("notes", done["options"])
+            self.assertEqual((FakeLemonade.asked, done["scene"]), ([], "A dog on a street in Lisbon in 1975."))
+            self.assertEqual([t["what"] for t in done["things"]], ["a small dog"])
             for bad in (b"notes", b'["notes"]', b'{"note": "x"}'):
                 self.assertEqual(self.json("POST", f"/api/jobs/{job['id']}/details?base=LSDIR-4x-TheNoise", bad)[0], 400)
         finally:
             FakeLemonade.scene = ""
+
+    def forget_models(self):
+        self.server.RequestHandlerClass.jobs.lemonade._models = (0.0, [], "")  # the list is remembered for 10 s
+
+    def test_the_vision_model_is_the_one_that_answers_soonest(self):
+        qwen = lambda name, recipe, size, checkpoint="repo:qwen27": {
+            "id": name, "labels": ["chat", "vision"], "checkpoint": checkpoint, "recipe": recipe, "size": size}
+        FakeLemonade.extra = [qwen("qwen-27b-FLM", "flm", 16.8, "flm:qwen27"), qwen("Qwen-27B-GGUF", "llamacpp", 17.3),
+                              qwen("Qwen-27B-Gufo", "gufo", 18.4), qwen("lemon", "gufo", 18.4)]
+        self.forget_models()
+        try:
+            # Gufo over llama.cpp over the NPU, though the same weights served two ways share a checkpoint
+            # and the NPU's copy is the smallest. Qwen-Small lists no recipe, so it ranks after llama.cpp.
+            self.assertEqual(self.json("GET", "/api/state")[1]["details"]["finder"], "Qwen-27B-Gufo")
+            FakeLemonade.extra = FakeLemonade.extra[:2]
+            self.forget_models()
+            self.assertEqual(self.json("GET", "/api/state")[1]["details"]["finder"], "Qwen-27B-GGUF")
+            FakeLemonade.extra = FakeLemonade.extra[:1]
+            self.forget_models()
+            self.assertEqual(self.json("GET", "/api/state")[1]["details"]["finder"], "Qwen-Small")
+        finally:
+            FakeLemonade.extra = []
+            self.forget_models()
+
+    def test_another_try_of_a_thing_can_be_chosen(self):
+        FakeLemonade.varied = True
+        try:
+            _, job = self.json("POST", "/api/jobs?models=LSDIR-4x-TheNoise", encoded(photo(200, 200)))
+            self.wait(job["id"])
+            name, variant = self.details(job["id"], base="LSDIR-4x-TheNoise", tries=3)
+        finally:
+            FakeLemonade.varied = False
+        thing = variant["things"][0]
+        self.assertEqual((thing["state"], thing["tries"], thing["layer"], thing["pick"]), ("redrawn", 3, "own", thing["auto"]))
+        redrawn = self.exported(job["id"], name)
+        status, body, headers = self.call("GET", f"/api/jobs/{job['id']}/try/{name}/0/{thing['auto']}")
+        self.assertEqual((status, headers["Content-Type"], Image.open(io.BytesIO(body)).size), (200, "image/jpeg", (80, 80)))
+        self.assertEqual(self.call("GET", f"/api/jobs/{job['id']}/try/{name}/0/7")[0], 404)
+        other = (thing["auto"] + 1) % 3
+        # Choosing another puts it in, and switches a redraw that was off back on.
+        self.json("POST", f"/api/jobs/{job['id']}/things?variant={name}&off=0")
+        status, job = self.json("POST", f"/api/jobs/{job['id']}/pick?variant={name}&index=0&try={other}")
+        after = job["variants"][name]
+        self.assertEqual((status, after["things"][0]["pick"], after["things"][0]["state"]), (200, other, "redrawn"))
+        self.assertGreater(after["finished"], variant["finished"])
+        self.assertNotEqual(self.exported(job["id"], name), redrawn)
+        _, job = self.json("POST", f"/api/jobs/{job['id']}/pick?variant={name}&index=0&try={thing['auto']}")
+        self.assertEqual(self.exported(job["id"], name), redrawn)              # exactly as it was made
+        for bad in ("index=0&try=3", "index=5&try=0", "index=0&try=x"):
+            self.assertIn(self.json("POST", f"/api/jobs/{job['id']}/pick?variant={name}&{bad}")[0], (400, 404))
+        # They go with the result.
+        folder = Path(self.folder.name) / job["id"]
+        self.assertEqual(len(list(folder.glob(f"{name}.thing0.try*"))), 6)    # each try and its small picture
+        self.json("DELETE", f"/api/jobs/{job['id']}/variants/{name}")
+        self.assertEqual(list(folder.glob(f"{name}.*")), [])
+
+    def test_a_thing_drawn_with_the_whole_picture_can_take_another_of_its_tries(self):
+        FakeLemonade.varied = True
+        try:
+            _, job = self.json("POST", "/api/jobs?models=LSDIR-4x-TheNoise", encoded(photo(100, 100)))
+            self.wait(job["id"])
+            name, variant = self.details(job["id"], base="LSDIR-4x-TheNoise", scope="sharp", tries=3)
+            # Small enough to be redrawn whole at its own size, so each try's rendering of each thing is kept.
+            whole, street, dog = variant["things"]
+            self.assertEqual([t["state"] for t in variant["things"]], ["redrawn", "part", "part"])
+            self.assertNotIn("tries", whole)
+            self.assertEqual((dog["tries"], dog["layer"], dog["pick"]), (3, "whole", dog["auto"]))
+            made = self.exported(job["id"], name)
+            other = (dog["auto"] + 1) % 3
+            _, job = self.json("POST", f"/api/jobs/{job['id']}/pick?variant={name}&index=2&try={other}")
+            self.assertEqual(job["variants"][name]["things"][2]["pick"], other)
+            changed = self.exported(job["id"], name)
+            self.assertNotEqual(changed, made)
+            # Only the dog: a corner far from it is as it was.
+            corner = lambda data: np.asarray(Image.open(io.BytesIO(data)).convert("L"))[:40, :40]
+            self.assertTrue((corner(changed) == corner(made)).all())
+            # With the whole picture switched off, the choice waits; back on, it is there again.
+            _, job = self.json("POST", f"/api/jobs/{job['id']}/things?variant={name}&off=0")
+            self.assertEqual(self.exported(job["id"], name), self.exported(job["id"], "LSDIR-4x-TheNoise"))
+            _, job = self.json("POST", f"/api/jobs/{job['id']}/things?variant={name}&off=")
+            self.assertEqual(self.exported(job["id"], name), changed)
+            self.json("POST", f"/api/jobs/{job['id']}/pick?variant={name}&index=2&try={dog['auto']}")
+            self.assertEqual(self.exported(job["id"], name), made)
+            # Redrawing the whole picture again gives the things new tries and puts back the automatic choice.
+            self.json("POST", f"/api/jobs/{job['id']}/pick?variant={name}&index=2&try={other}")
+            self.json("POST", f"/api/jobs/{job['id']}/redo?variant={name}&index=0")
+            after = self.wait(job["id"])["variants"][name]
+            self.assertEqual((after["things"][2]["tries"], after["things"][2]["pick"]), (3, after["things"][2]["auto"]))
+            self.assertNotIn("task", after)
+        finally:
+            FakeLemonade.varied = False
 
     def test_a_redraw_can_be_switched_off_and_on_again(self):
         _, job = self.json("POST", "/api/jobs?models=LSDIR-4x-TheNoise", encoded(photo(200, 200)))
@@ -1127,6 +1233,66 @@ class EndToEnd(unittest.TestCase):
                                               progress=lambda done, total, what: told.append((done, total, what)))
         self.assertEqual((asked, painted, drawn, left), (["his face"], ["his face"], ["his face"], ["a man", "a dog"]))
         self.assertEqual((heard, told), ([(2, "drawing"), (2, "redrawn")], [(0, 1, "his face"), (1, 1, "")]))
+
+    def test_each_try_of_the_whole_picture_is_kept_for_each_thing_it_holds(self):
+        rng = np.random.default_rng(3)
+        source = Image.fromarray(np.repeat(rng.integers(60, 200, (40, 40), dtype=np.uint8)[..., None], 3, 2)
+                                 ).resize((200, 200), Image.NEAREST).filter(ImageFilter.GaussianBlur(1))
+        base = source.resize((800, 800), Image.BICUBIC)
+        spots = [{"what": "a block", "box": (0.4, 0.4, 0.6, 0.6)}, {"what": "the edge", "box": (0.0, 0.0, 1.0, 0.2)}]
+        calls = {"n": 0}
+
+        def paint(close_up, what):  # the second try is the one closest to the original
+            calls["n"] += 1
+            sharp = close_up.filter(ImageFilter.UnsharpMask(4, 150))
+            return sharp if calls["n"] == 2 else Image.blend(sharp, Image.merge("RGB", [Image.effect_noise(close_up.size, 70)] * 3), 0.5)
+
+        choices = {}
+        out = zest.redraw_whole(base, source, paint, tries=3, spots=spots, choices=choices)
+        self.assertEqual(sorted(choices), [0, 1])
+        block = choices[0]
+        self.assertEqual((len(block["tries"]), block["auto"]), (3, 1))
+        # Each is the try's rendering of the thing, fading out at its edge, placed where it lies.
+        patch, (x, y) = block["tries"][1], block["at"]
+        self.assertTrue(280 < x < 320 and 280 < y < 320 and patch.mode == "RGBA" and patch.getpixel((5, 5))[3] < 128)
+        inside = np.asarray(out.crop((x, y, x + patch.width, y + patch.height)).convert("RGB"), np.int16)
+        drawn = np.asarray(patch.convert("RGB"), np.int16)
+        middle = np.s_[patch.height // 2 - 10:patch.height // 2 + 10, patch.width // 2 - 10:patch.width // 2 + 10]
+        self.assertLessEqual(int(np.abs(inside - drawn)[middle].max()), 1)     # the one in use is what the picture has
+        self.assertGreater(int(np.abs(np.asarray(block["tries"][0].convert("RGB"), np.int16) - drawn)[middle].max()), 20)
+        # A picture redrawn in stretches that are enlarged afterwards keeps none.
+        choices = {}
+        zest.redraw_whole(base.resize((6000, 6000)), source, paint, tries=3, spots=spots, choices=choices,
+                          enlarge=lambda image: image.resize((image.width * 4, image.height * 4)))
+        self.assertEqual(choices, {})
+
+    def test_the_check_answers_straight_away_and_thinks_only_after_nothing_wrong(self):
+        lemonade, sent = zest.Lemonade(self.settings), []
+
+        def answering(*words):
+            def request(path, body, timeout, content="application/json"):
+                sent.append((body["chat_template_kwargs"]["enable_thinking"], body["max_tokens"]))
+                return {"choices": [{"message": {"content": words[len(sent) - 1]}}]}
+            return request
+
+        face = Image.new("RGB", (60, 60), "gray")
+        for words, wrong, asked in ((("DAMAGED",), True, [(False, 16)]),
+                                    (("NATURAL", "On reflection: DAMAGED"), True, [(False, 16), (True, 4000)]),
+                                    (("NATURAL", "NATURAL"), False, [(False, 16), (True, 4000)]),
+                                    (("", ""), False, [(False, 16), (True, 4000)])):  # cut short, or no switch
+            sent.clear()
+            with unittest.mock.patch.object(lemonade, "_request", answering(*words)):
+                self.assertEqual((lemonade.went_wrong(face, "a face", "Qwen-Small"), sent), (wrong, asked))
+
+    def test_a_large_thing_is_shown_where_its_tries_differ(self):
+        # Three tries of a wide caption, alike but for one small stretch near its right end.
+        tries = []
+        for shade in (40, 120, 200):
+            patch = Image.new("RGBA", (900, 120), (128, 128, 128, 255))
+            patch.paste((shade, shade, shade, 255), (700, 40, 740, 80))
+            tries.append(patch)
+        x, y = zest._most_different(tries, 200, (1000, 500))
+        self.assertTrue(1000 + 620 <= x <= 1000 + 820 and 500 + 40 <= y <= 500 + 80, (x, y))
 
     def test_a_redraw_that_came_back_moved_is_put_back_where_the_picture_is(self):
         from PIL import ImageChops

@@ -107,8 +107,9 @@ already serves:
    for each thing: every person, face, animal, vehicle, sign and separate
    object. You do not tell it what to look for.
 2. It is then shown each small thing close up and asked whether the upscale went
-   visibly wrong there: a melted face, fur like wax, fused spokes. What came out
-   well is left exactly as it was.
+   visibly wrong there: a melted face, fur like wax, fused spokes. It answers
+   straight away first, and thinks it over only if that answer is that nothing
+   went wrong. What came out well is left exactly as it was.
 3. An image editing model is shown a close-up of each thing that went wrong,
    told what it is, and redraws it sharp. It does this three times, and Zest
    keeps the redraw that best matches the original's pixels.
@@ -143,6 +144,12 @@ photograph to show, and names everything that was looked at. Each thing can be
 changed afterwards:
 
 - Click one to look at it closely.
+- A thing that was drawn more than once shows a small picture of each try
+  under its name. The outlined one is in use: the try closest to the
+  original's pixels, unless you chose another. Click another to use it
+  instead. You know what the people and places looked like and the measure
+  does not, so this is the strongest say you have over a likeness, and it
+  costs no model calls: the tries were made anyway.
 - A redrawn thing has a switch. Off puts the plain upscale back in that spot;
   on brings the redraw back. Use it for a face that drifted from the person, or
   lettering that came out as something else.
@@ -151,10 +158,11 @@ changed afterwards:
   anyway.
 - **Outline them in the picture** shows where they all are.
 
-It is slow, because the vision model thinks before it answers: about half a
-minute to list what is in the picture, 15 to 30 seconds to check each thing, and
-45 seconds to redraw one three times. A street scene with eight things took
-seven minutes, and a group photo with 38 took thirty-five.
+It is slow: a minute or two to list what is in the picture, a few seconds to
+half a minute to check each thing, and 45 seconds to redraw one three times. A
+group photo of 228×170 pixels with 22 things took sixteen minutes. Run again on
+the same result with the same notes, it skips the first step: what the vision
+model made of the picture is kept with it.
 
 ### Telling it what you know
 
@@ -208,6 +216,19 @@ redrawn things are crisper than what is around them. So four things limit it.
   the true image, those two were the ones redrawing brought much closer to it;
   redrawing the other six had made most of them slightly worse. Shown the same
   things cut from the true images, it called all 18 fine.
+
+  How it is asked matters. Over 73 things in six small test photos, each cut
+  from the upscale and from the true photograph, the vision model called these
+  damaged:
+
+  | Asked | Upscales | Of them, faces | True photographs | A check took |
+  | :--- | ---: | ---: | ---: | ---: |
+  | To think it over | 39 of 73 | 14 of 33 | 0 of 73 | 32 s |
+  | To answer straight away | 42 of 73 | 18 of 33 | 0 of 73 | 1.2 s |
+  | Straight away, then to think if it said nothing was wrong | 49 of 73 | 22 of 33 | 0 of 73 | 13 s |
+
+  Each way caught damage the other missed, and neither took a true
+  photograph for damaged, so Zest asks the third way.
 - **Of several redraws, the most faithful is kept.** The editing model draws
   something different every time, and on faces the difference is large: over
   five redraws of the same face, the worst was on average half again as far
@@ -298,8 +319,11 @@ What it never touches:
 
 It needs these downloaded:
 
-- A Qwen vision model, which is trained to point at things in an image. Zest
-  uses the smallest one it finds. Another vision model can be named in
+- A Qwen vision model, which is trained to point at things in an image. It is
+  asked a question about every thing, so Zest uses the one that answers
+  soonest: one served by Gufo, then by llama.cpp, then any other, and one on
+  the NPU (FastFlowLM) last, as that is about seven times slower; the
+  smallest, where there is a choice. Another vision model can be named in
   `ZEST_DETAIL_FINDER`, if it answers with boxes when asked.
 - A model that edits images, such as `Qwen-Image-2.1-Turbo-INT8`. With more
   than one downloaded, Zest uses Qwen-Image unless you choose another on the
@@ -307,6 +331,10 @@ It needs these downloaded:
 
 Both stay loaded afterwards like any Lemonade model, and together hold about
 50 GB.
+
+What the vision model makes of a result is kept with the image: another run
+on the same result with the same notes, Restore details or Sharpen, starts
+straight away instead of looking at the picture for a minute or more first.
 
 Qwen-Image is the default because it stayed closest to the true images.
 `Flux-2-Klein-9B-TheNoise` was tried on the same eight street-scene things and
@@ -359,6 +387,7 @@ Zest measures both when an image arrives. *soft* after the input's description,
 above the picture, means its sharpest edges are blurred by about a pixel or
 more; a photo in focus measures about half a pixel. *small* means it is under
 800 pixels on its longer side. Hover over the description for the figures.
+For either, **Sharpen…** carries a ★, as the model Auto picks does.
 
 Click **Sharpen…** above the picture. It asks which result to work on, how many
 redraws to make, how much to change, what you know about the picture and which
@@ -389,28 +418,47 @@ The result appears as, for example, *NMKD Siax + sharpen*, with the same list
 beside the picture. *The whole picture* heads it: switch it off to go back to
 the plain upscale, or redraw it **Again** for a different rendering of
 everything. Under it are the things the vision model found. Most say *With
-the whole picture*; click one to look at it closely, and **Redraw** it if
-that one face or sign came out badly. It is then redrawn from a close-up of its
-own, which can sharpen it but can also make it match the rest less well, so
-it has a switch to take the close-up out again.
+the whole picture*. On a picture small enough to be redrawn in one go at its
+own size, such as a group photo of a few hundred pixels, each of them shows
+how each try of the whole picture drew it: if one face or the caption came
+out better in another try, click that one. **Redraw** gives a thing a
+close-up of its own instead, which can sharpen it but can also make it match
+the rest less well, so it has a switch to take the close-up out again.
+
+Choosing a thing's try one by one was also tried automatically: taking each
+thing from whichever try is closest to the original over that thing alone.
+On a small group photo of 29 people and five other thumbnails it came out no
+nearer the true photographs (0.228 for the whole picture as now against 0.229
+by LPIPS; 0.126 for the things alone either way), so the try closest over the
+whole picture is the one used, and the choice is left to you.
 
 It is quicker than Restore details, as there is little to check: about two
-minutes for a group photo of 228×170 pixels, a minute and a half for a soft
-photo of 768×512, four and a half minutes for a scanned portrait of 991×1609,
-and five for a sharp photo of 512×768, which is redrawn in two parts.
+minutes for a group photo of 228×170 pixels, six and a half for one of 29
+people at 300×217, a minute and a half for a soft photo of 768×512, four and
+a half minutes for a scanned portrait of 991×1609, and five for a sharp photo
+of 512×768, which is redrawn in two parts.
 
 Measured two ways against photos whose true appearance is known (LPIPS and
 DISTS, lower is closer to the truth).
 
 Three sharp photos were shrunk to a quarter of their size each way, 192×128
-pixels, and saved as JPEGs, as a thumbnail would be. Upscaled four times they
-are back at their true size:
+pixels, and saved as JPEGs, as a thumbnail would be, and so was a group
+photo. Upscaled four times they are back at their true size:
 
 | A small copy of | Enlarged plainly | Plain upscale | Sharpened |
 | :--- | ---: | ---: | ---: |
 | A portrait | 0.576 / 0.252 | 0.315 / 0.160 | 0.218 / 0.101 |
 | Two parrots | 0.384 / 0.249 | 0.174 / 0.152 | 0.137 / 0.088 |
 | A lighthouse and its grounds | 0.697 / 0.284 | 0.278 / 0.137 | 0.223 / 0.120 |
+| A group photo of 29 people, at 300×217 | 0.492 / 0.222 | 0.322 / 0.167 | 0.185 / 0.104 |
+
+The group photo is the 1927 Solvay conference, whose faces are known: the
+sharpened one gives each of them a convincing face, but not their own. Marie
+Curie came out as a man. The whole picture is told only what the photograph
+shows as a whole; **Redraw** on her face gave it a close-up of its own, told
+what the vision model had seen there, "an older woman with white hair", and
+she came back as a woman much like herself. What you write under *About this
+picture* reaches such close-ups the same way, through those descriptions.
 
 The same three were instead blurred by a radius of 2 pixels at full size and
 saved as JPEGs, then upscaled, sharpened, and compared with the sharp photo at
@@ -552,7 +600,7 @@ Environment variables, all optional:
 | `ZEST_MAX_UPLOAD_MB` | `64` | Largest file accepted. |
 | `ZEST_MAX_OUTPUT_MP` | `200` | Largest result, in megapixels. Limits a 4× input to 12.5 megapixels. |
 | `ZEST_CHUNK_PX` | `1536` | Inputs wider or taller than about this are upscaled in pieces. |
-| `ZEST_DETAIL_FINDER` | *(smallest Qwen vision model)* | Vision model that lists what is in a result for [Restore details](#restoring-details). |
+| `ZEST_DETAIL_FINDER` | *(the quickest Qwen vision model)* | Vision model that lists what is in a result for [Restore details](#restoring-details). |
 | `ZEST_DETAIL_PAINTER` | *(Qwen-Image, else the smallest image editing model)* | Model that redraws each thing, unless another is chosen on the page. |
 | `ZEST_DETAIL_TRIES` | `3` | Redraws made of each thing unless another number is chosen on the page. 1 to 8. |
 | `ZEST_DETAIL_STRENGTH` | `normal` | How much of each redraw is let in unless chosen on the page: `gentle`, `normal` or `strong`. |

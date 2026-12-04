@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import glob
+import hashlib
 import io
 import json
 import math
@@ -101,7 +102,7 @@ SHARP = ".sharp"      # and of one redrawn in focus as a whole
 # A second and later run on the same result is numbered: Model.details.2
 DETAIL_NAME = re.compile(r"^(?P<base>.+?)\.(?P<kind>details|sharp)(?:\.(?P<run>[2-9]|[1-9]\d))?$")
 # What follows a result's name and a dot in the names of the files it is kept in.
-RESULT_FILE = re.compile(r"^(png|tmp|(view|fit)\.(jpg|webp|png|new)|thing\d+\.png)$")
+RESULT_FILE = re.compile(r"^(png|tmp|(view|fit)\.(jpg|webp|png|new)|thing\d+(\.try\d+)?\.(png|jpg))$")
 JOB_ID = re.compile(r"^[0-9a-f]{12}$")
 # A download is built once and kept as a file for this long, so that a browser
 # can fetch it at its own pace and pick it up again if the line drops.
@@ -394,6 +395,11 @@ def _lossy_webp(data: bytes) -> bool:
 
 # Substring of the model name, short label, what it is good at, and its rank
 # for an input in each of CONDITIONS (lower is better).
+# The vision model is asked a dozen or more questions in one run, so its
+# speed counts. The same Qwen model answers fastest through Gufo, then through
+# llama.cpp; FastFlowLM runs it on the NPU, about seven times slower.
+FINDER_RECIPES = {"gufo": 0, "llamacpp": 1, "flm": 3}  # any other recipe ranks 2
+
 PROFILES = (
     ("anime", "Real-ESRGAN Anime", "Flat-shaded illustration and anime.", (9, 9, 9, 9, 9)),
     ("lsdir", "LSDIR", "Sharpest natural detail on a clean image. It redraws JPEG blocks and noise "
@@ -474,27 +480,34 @@ class Lemonade:
                 finders, painters = [], []
                 for entry in self._request("models", None, 10).get("data", []):
                     name, checkpoint = str(entry.get("id", "")), str(entry.get("checkpoint", ""))
-                    labels = entry.get("labels") or []
-                    # An alias lists after its model with the same checkpoint,
-                    # and the upscale route does not resolve aliases.
-                    if not MODEL_NAME.match(name) or checkpoint in seen:
+                    labels, recipe = entry.get("labels") or [], str(entry.get("recipe", ""))
+                    # An alias lists with the same checkpoint and recipe as its
+                    # model, and the upscale route does not resolve aliases. The
+                    # same weights served by two recipes are two choices.
+                    if not MODEL_NAME.match(name) or (checkpoint, recipe) in seen:
                         continue
-                    seen.add(checkpoint)
+                    seen.add((checkpoint, recipe))
+                    size = float(entry.get("size") or 0)
                     if "upscaling" in labels:
-                        models.append(describe(name))
+                        if checkpoint not in {m.get("checkpoint") for m in models}:
+                            models.append({**describe(name), "checkpoint": checkpoint})
                     elif "edit" in labels:
-                        painters.append((float(entry.get("size") or 0), name))
+                        painters.append(("qwen" not in name.lower(), size, name))
                     elif "vision" in labels and "qwen" in name.lower():
                         # Qwen's vision models are trained to point at things.
-                        finders.append((float(entry.get("size") or 0), name))
+                        finders.append((FINDER_RECIPES.get(recipe, 2), size, name))
+                for model in models:
+                    model.pop("checkpoint", None)
                 if not models:
                     problem = "No upscaling model is downloaded. In the shell: pull RealESRGAN-4xplus-TheNoise"
-                # The smallest that can do the job: some of these hold 90 GB. Of
-                # the editing models, Qwen-Image stays closest to what it is shown.
-                painters.sort(key=lambda entry: ("qwen" not in entry[1].lower(), entry))
-                self._helpers = {"finder": self.chosen["finder"] or (min(finders)[1] if finders else ""),
-                                 "painter": self.chosen["painter"] or (painters[0][1] if painters else ""),
-                                 "painters": [name for _, name in painters]}
+                # Of the editing models, Qwen-Image stays closest to what it is
+                # shown. Of the vision models, the one that answers soonest,
+                # and then the smallest: some of these hold 110 GB.
+                painters.sort()
+                finders.sort()
+                self._helpers = {"finder": self.chosen["finder"] or (finders[0][2] if finders else ""),
+                                 "painter": self.chosen["painter"] or (painters[0][2] if painters else ""),
+                                 "painters": [name for _, _, name in painters]}
             except UserError as error:
                 models, problem = [], str(error)
             self._models = (time.monotonic(), models, problem)
@@ -535,21 +548,32 @@ class Lemonade:
         return parse_scene(text), parse_things(text, small.size)
 
     def went_wrong(self, im: Image.Image, what: str, model: str) -> bool:
-        """Ask a vision model whether the upscale of one thing, shown close up, went visibly wrong."""
+        """Ask a vision model whether the upscale of one thing, shown close up, went visibly wrong.
+
+        It is asked to answer straight away first, which takes a second or
+        two, and to think it over only if that answer is that nothing went
+        wrong. Each way catches damage the other misses, and neither took
+        a thing cut from a true photograph for damaged (see CHECKING).
+        """
         buffer = io.BytesIO()
         im.convert("RGB").resize((448, 448), Image.LANCZOS).save(buffer, "JPEG", quality=92)
         picture = "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
-        reply = self._request("chat/completions", {
-            # Room to think: these models reason before they answer, and an
-            # answer cut short would read as "nothing wrong".
-            "model": model, "temperature": 0, "max_tokens": 4000,
-            "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": picture}},
-                                                      {"type": "text", "text": WENT_WRONG.format(what=what)}]}]}, 900)
-        try:
-            text = reply["choices"][0]["message"].get("content") or ""
-        except (KeyError, IndexError, TypeError, AttributeError):
-            text = ""
-        return "DAMAGED" in text.upper()  # no clear answer leaves the thing as it is
+        for think in (False, True):
+            reply = self._request("chat/completions", {
+                # Thinking, it needs room: an answer cut short reads as "nothing wrong". The
+                # switch goes to the model's chat template, and a model without it ignores it.
+                "model": model, "temperature": 0, "max_tokens": 4000 if think else 16,
+                "chat_template_kwargs": {"enable_thinking": think},
+                "messages": [{"role": "user", "content": [{"type": "image_url", "image_url": {"url": picture}},
+                                                          {"type": "text", "text": WENT_WRONG.format(what=what)}]}]},
+                900)
+            try:
+                text = reply["choices"][0]["message"].get("content") or ""
+            except (KeyError, IndexError, TypeError, AttributeError):
+                text = ""
+            if "DAMAGED" in text.upper():
+                return True
+        return False  # no clear answer leaves the thing as it is
 
     def paint(self, im: Image.Image, prompt: str, model: str) -> Image.Image:
         """Have an image editing model redraw `im` as the prompt says, at the same size."""
@@ -716,6 +740,14 @@ REDRAW_WHOLE = (
     "shapes, positions, poses, colours and lighting exactly the same."
 )
 REDRAW_SCENE = "It shows: {scene} "
+# CHECKING: 73 things in six small test photos, each cut from the plain
+# upscale (mostly gone wrong: a face of a dozen pixels comes out as a mask)
+# and from the true photograph at the same size (fine by construction). Asked
+# with thinking, the vision model called 39 of the upscales damaged, 14 of 33
+# faces, in 32 s a check; asked to answer straight away, 42 and 18 of 33, in
+# 1.2 s. Quick first and thinking after a "natural": 49, and 22 of 33 faces,
+# in 13 s.
+# None of the 73 cut from the true photographs was called damaged, either way.
 WENT_WRONG = (
     "This close-up shows {what}, cut from a photograph that was enlarged from a small, blurry original. Did the "
     "enlargement go visibly wrong here? Signs of that: a face that looks melted or masklike, or has smeared or "
@@ -866,9 +898,19 @@ def _canvas(across: int, down: int) -> tuple[int, int]:
     return max(round(across * scale / 16) * 16, 256), max(round(down * scale / 16) * 16, 256)
 
 
+def _patch(kept: Image.Image, cx: float, cy: float, w: float, h: float) -> tuple[Image.Image, tuple[int, int]]:
+    """Cut a thing out of a redraw: a little more than its box, fading out at the edge; and where it was cut."""
+    mask = _soft_box(kept.size, cx, cy, w, h, 0.08)
+    box = mask.getbbox() or (0, 0, *kept.size)
+    patch = kept.crop(box).convert("RGBA")
+    patch.putalpha(mask.crop(box))
+    return patch, (box[0], box[1])
+
+
 def redraw_thing(result: Image.Image, colour: Image.Image, blurry: Image.Image, spot: dict, paint, tries: int = 1,
                  cancelled=lambda: False, attempt=lambda number: None, soft: float = 1.0,
-                 enlarge=None, like: Image.Image | None = None) -> tuple[Image.Image, tuple[int, int]] | None:
+                 enlarge=None, like: Image.Image | None = None,
+                 choices: dict | None = None) -> tuple[Image.Image, tuple[int, int]] | None:
     """Redraw one thing; return the patch to lay over the result and where, or None if no redraw was usable.
 
     `result` is the picture so far, `colour` the plain upscale and `blurry`
@@ -880,6 +922,11 @@ def redraw_thing(result: Image.Image, colour: Image.Image, blurry: Image.Image, 
     enlarged. `attempt` is told the number of each try, and -1 before
     enlarging. `like` is a redraw of the whole picture, when the thing goes on
     top of one: the thing is then left no sharper than that redraw is.
+
+    `choices`, when given, is filled with the patch of every usable try under
+    "tries", in the order they were painted, and the number of the one kept
+    under "auto". A thing painted small and enlarged has only the kept one,
+    as enlarging the others would take a model call each.
     """
     x, y, across, down, cx, cy, w, h = _frame(spot, colour.size)
     grain = colour.width / blurry.width  # upscaled pixels to one pixel of the original
@@ -903,7 +950,7 @@ def redraw_thing(result: Image.Image, colour: Image.Image, blurry: Image.Image, 
     shown = tuple(round(v * canvas[0] / across) for v in thing)
     # The editing model draws something different each time, some of it
     # closer to what was there. Keep the redraw the original bears out best.
-    best = None
+    usable = []
     for number in range(max(tries, 1)):
         if cancelled():
             raise UserError("Cancelled.")
@@ -917,24 +964,28 @@ def redraw_thing(result: Image.Image, colour: Image.Image, blurry: Image.Image, 
             was, now = upscaled.crop(thing), kept.crop(thing)
         if _fine_detail(now) < DETAIL_GAIN * _fine_detail(was):
             continue  # it came back blurrier than it went in: the redraw failed
-        off = _departure(drawn, original, shown if reduced else thing)
-        if best is None or off < best[0]:
-            best = (off, kept)
-    if best is None:
+        usable.append((_departure(drawn, original, shown if reduced else thing), kept))
+    if not usable:
         return None
-    kept = best[1]
+    best = min(range(len(usable)), key=lambda k: usable[k][0])
+
+    def finish(kept: Image.Image) -> tuple[Image.Image, tuple[int, int]]:
+        if like is not None:
+            kept = _level(kept, like.crop((x, y, x + across, y + down)))
+        patch, (left, top) = _patch(kept, cx, cy, w, h)
+        return patch, (x + left, y + top)
+
     if reduced:
         if cancelled():
             raise UserError("Cancelled.")
         attempt(-1)
-        kept = _keep_structure(enlarge(kept).resize((across, down), Image.LANCZOS), upscaled, grain * soft)
-    if like is not None:
-        kept = _level(kept, like.crop((x, y, x + across, y + down)))
-    mask = _soft_box((across, down), cx, cy, w, h, 0.08)
-    box = mask.getbbox() or (0, 0, across, down)
-    patch = kept.crop(box).convert("RGBA")
-    patch.putalpha(mask.crop(box))
-    return patch, (x + box[0], y + box[1])
+        usable = [(0.0, _keep_structure(enlarge(usable[best][1]).resize((across, down), Image.LANCZOS),
+                                        upscaled, grain * soft))]
+        best = 0
+    patches = [finish(kept) for _, kept in usable]
+    if choices is not None:
+        choices.update(tries=[patch for patch, _ in patches], auto=best)
+    return patches[best]
 
 
 def lay(result: Image.Image, patch: Image.Image, at: tuple[int, int]) -> None:
@@ -957,7 +1008,8 @@ def restore_details(base: Image.Image, source: Image.Image, things: list, paint,
 
     `watch` hears what becomes of each of `detail_spots(things, base.size)`:
     "drawing" with the number of the try (-1 while a redraw is enlarged),
-    "redrawn" with the patch and its place, "left" when it had come out well,
+    "redrawn" with the patch, its place and the patches of all usable tries
+    (as `redraw_thing` gives them), "left" when it had come out well,
     "failed" when no redraw was usable.
 
     With `every`, for a picture that is soft throughout, things of every size
@@ -988,20 +1040,35 @@ def restore_details(base: Image.Image, source: Image.Image, things: list, paint,
                 left_alone.append(what)
                 watch(index, "left")
                 continue
+        made: dict = {}
         patch = redraw_thing(result, colour, blurry, spot, paint, tries, cancelled,
-                             lambda number: watch(index, "drawing", number), soft, enlarge, under)
+                             lambda number: watch(index, "drawing", number), soft, enlarge, under, made)
         if patch is None:
             left_alone.append(what)
             watch(index, "failed")
             continue
         lay(result, *patch)
         drawn_things.append(what)
-        watch(index, "redrawn", patch)
+        watch(index, "redrawn", (*patch, made))
     progress(len(looked), len(looked), "")
     return result, drawn_things, left_alone
 
 
 DETAIL_GAIN = 0.75  # a redraw with less fine detail than this share of the upscale's is thrown away
+THUMB_PX = 80       # pixels a side of the small pictures of each try of a thing
+THUMB_SPAN = 200    # pixels of the result a small picture takes in at most
+
+
+def _most_different(patches: list, span: int, at: tuple[int, int]) -> tuple[float, float]:
+    """Where, in pixels of the result, a square of `span` holds the most difference between the tries of a thing."""
+    luma = np.stack([np.asarray(p.convert("L"), dtype=np.float32) for p in patches])
+    weight = np.asarray(patches[0].getchannel("A"), dtype=np.float32) / 255
+    differ = luma.std(axis=0) * weight
+    reach = min(span, differ.shape[0], differ.shape[1])
+    summed = np.pad(differ.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    windows = summed[reach:, reach:] - summed[:-reach, reach:] - summed[reach:, :-reach] + summed[:-reach, :-reach]
+    top, left = np.unravel_index(int(np.argmax(windows)), windows.shape)
+    return at[0] + left + reach / 2, at[1] + top + reach / 2
 
 
 # ------------------------------------------------------- the whole picture
@@ -1175,9 +1242,18 @@ def _fade(size: tuple[int, int], left: int, top: int) -> Image.Image | None:
     return Image.fromarray((np.outer(along(size[1], top), along(size[0], left)) * 255 + 0.5).astype(np.uint8))
 
 
+def _owner(pieces: list, box: tuple[float, float, float, float]) -> int | None:
+    """Which stretch holds a thing (`box` in pixels of the result) whole and farthest from its edges, if any does."""
+    left, top, right, bottom = box
+    held = [(min(left - x, top - y, x + across - right, y + down - bottom), index)
+            for index, (x, y, across, down, _, _) in enumerate(pieces)]
+    margin, index = max(held)
+    return index if margin >= 0 else None
+
+
 def redraw_whole(base: Image.Image, source: Image.Image, paint, tries: int = 1, cancelled=lambda: False,
                  attempt=lambda piece, pieces, number: None, soft: float = 1.0,
-                 enlarge=None, blur: float | None = None) -> Image.Image | None:
+                 enlarge=None, blur: float | None = None, spots=(), choices: dict | None = None) -> Image.Image | None:
     """Redraw all of `base`, an upscale of `source`, as one photograph; None if no redraw was usable.
 
     `paint(close_up, "")` returns a stretch of the picture redrawn. Each
@@ -1189,10 +1265,24 @@ def redraw_whole(base: Image.Image, source: Image.Image, paint, tries: int = 1, 
     it is `soft` unless given. `enlarge(image)` returns an image four times
     the size. `attempt` is told the stretch, how many there are and the number
     of the try, -1 while a redraw is enlarged.
+
+    `spots` are the things in the picture, as `detail_spots` gives them.
+    `choices`, when given, is filled with what each try made of each spot, by
+    the spot's number: {"tries": [patch, ...], "at": (x, y), "auto": number of
+    the one used}, so another can be chosen afterwards. Only for spots that
+    one stretch holds whole, painted at the size of the result: enlarging
+    every try would take a model call each.
     """
     colour, blurry = base.convert("RGB"), source.convert("RGB")
     grain = colour.width / blurry.width  # upscaled pixels to one pixel of the original
     pieces = frame_pieces(colour.size, frame_reach(grain, soft if blur is None else blur))
+    held: dict[int, list] = {}
+    for number, spot in enumerate(spots):
+        left, top, right, bottom = spot["box"]
+        box = (left * colour.width, top * colour.height, right * colour.width, bottom * colour.height)
+        piece = _owner(pieces, box)
+        if piece is not None:
+            held.setdefault(piece, []).append((number, box))
     result, used = colour.copy(), 0
     for index, (x, y, across, down, lap_x, lap_y) in enumerate(pieces):
         scale = FRAME_CANVAS / max(across, down)
@@ -1202,7 +1292,7 @@ def redraw_whole(base: Image.Image, source: Image.Image, paint, tries: int = 1, 
         original = blurry.crop((int(there[0]), int(there[1]), math.ceil(there[2]), math.ceil(there[3])))
         close_up = blurry.resize(canvas, Image.BICUBIC, box=there)
         small, fine = upscaled.resize(canvas, Image.LANCZOS), grain * soft * canvas[0] / across
-        best = None
+        usable = []
         for number in range(max(tries, 1)):
             if cancelled():
                 raise UserError("Cancelled.")
@@ -1210,13 +1300,17 @@ def redraw_whole(base: Image.Image, source: Image.Image, paint, tries: int = 1, 
             painted = register(paint(close_up, ""), close_up)
             if _fine_detail(_keep_structure(painted, small, fine)) < DETAIL_GAIN * _fine_detail(small):
                 continue  # it came back blurrier than the upscale: the redraw failed
-            off = _departure(painted, original, (0, 0, *canvas))
-            if best is None or off < best[0]:
-                best = (off, painted)
-        if best is None:
+            usable.append((_departure(painted, original, (0, 0, *canvas)), painted))
+        if not usable:
             continue
-        painted = best[1]
-        if enlarge is not None and max(across, down) > FRAME_CANVAS * 1.3:
+        # Taking each thing from the try closest to the original over that thing
+        # alone was tried, on the faces of a group photo among others: by a
+        # thing's few pixels, no try is reliably closer, and it came out no
+        # nearer the true photographs.
+        best = min(range(len(usable)), key=lambda k: usable[k][0])
+        painted = usable[best][1]
+        enlarged = enlarge is not None and max(across, down) > FRAME_CANVAS * 1.3
+        if enlarged:
             if cancelled():
                 raise UserError("Cancelled.")
             attempt(index, len(pieces), -1)
@@ -1224,6 +1318,14 @@ def redraw_whole(base: Image.Image, source: Image.Image, paint, tries: int = 1, 
         kept = _keep_structure(painted.resize((across, down), Image.LANCZOS), upscaled, grain * soft)
         result.paste(kept, (x, y), _fade((across, down), lap_x, lap_y))
         used += 1
+        if choices is not None and not enlarged and len(usable) > 1 and held.get(index):
+            each = [_keep_structure(try_.resize((across, down), Image.LANCZOS), upscaled, grain * soft)
+                    for _, try_ in usable]
+            for number, (left, top, right, bottom) in held[index]:
+                cut = [_patch(one, (left + right) / 2 - x, (top + bottom) / 2 - y, right - left, bottom - top)
+                       for one in each]
+                choices[number] = {"tries": [patch for patch, _ in cut], "auto": best,
+                                   "at": (x + cut[0][1][0], y + cut[0][1][1])}
     return result if used else None
 
 
@@ -1639,6 +1741,34 @@ class Jobs:
                     self._save(job)
             return job
 
+    def pick(self, job_id: str, name: str, index: int, number: int) -> dict:
+        """Use another of the tries kept for one thing of a details result."""
+        with self.composing:
+            with self.lock:
+                job, variant = self._things(job_id, name)
+                things = variant["things"]
+                if not 0 <= index < len(things) or not 0 <= number < (things[index].get("tries") or 0):
+                    raise UserError("That thing has no such try.", 404)
+                thing, folder = things[index], self.dir(job_id)
+                chosen, used = folder / f"{name}.thing{index}.try{number}.png", folder / f"{name}.thing{index}.png"
+                try:
+                    if thing["layer"] == "whole" and number == thing["auto"]:
+                        used.unlink(missing_ok=True)  # the whole picture has it already
+                    else:
+                        shutil.copyfile(chosen, used)
+                except OSError:
+                    raise UserError("That try is no longer here.", 404) from None
+                thing["pick"] = number
+                if thing["layer"] == "own":
+                    thing["state"] = "redrawn"  # choosing one switches it on
+                variant.pop("task", None)  # a note about an earlier redraw that failed
+            self._store(job_id, name, self._compose(job_id, name, variant), variant)
+            with self.lock:
+                if job_id in self.jobs:
+                    self._measure(job)
+                    self._save(job)
+            return job
+
     def redo(self, job_id: str, name: str, index: int) -> dict:
         """Queue one thing in a details result to be redrawn again, or for the first time."""
         with self.lock:
@@ -1795,7 +1925,7 @@ class Jobs:
         with Image.open(folder / f"{base_name}.png") as base:
             base.load()
         self._stage(variant, "Looking at the picture", 0.0)
-        variant["scene"], found = self.lemonade.find_things(base, finder, options.get("notes", ""))
+        variant["scene"], found = self._look_at(job_id, base_name, base, finder, options.get("notes", ""))
         if stopped():
             raise UserError("Cancelled.")
         spots = detail_spots(found, base.size, every)
@@ -1812,7 +1942,7 @@ class Jobs:
         scale = frame_scale(base.size, frame_reach(base.width / source.width, blur)) if every else 0.0
         part = {index for index, spot in enumerate(spots) if every and had_enough(spot, base.size, scale)}
         looked = [index for index in range(len(spots)) if index not in part]
-        for old in folder.glob(glob.escape(name) + ".thing*.png"):  # from a run that was cut short
+        for old in folder.glob(glob.escape(name) + ".thing*"):  # from a run that was cut short
             old.unlink(missing_ok=True)
 
         # How long is left depends on how many things turn out to need a
@@ -1829,12 +1959,12 @@ class Jobs:
             return (clock["redrawn"] + likely) / (clock["decided"] + 2) if check else 1.0
 
         def a_thing() -> float:
-            a_check = mean(clock["checks"], 25.0) if check else 0.0
+            a_check = mean(clock["checks"], 15.0) if check else 0.0
             return a_check + needing() * mean(clock["draws"], 18.0 * tries)
 
         def remaining(index: int, drawing: float | None) -> None:
             """Guess the time left when the spot numbered `index` is being checked, or is this far through being drawn."""
-            a_check = mean(clock["checks"], 25.0) if check else 0.0
+            a_check = mean(clock["checks"], 15.0) if check else 0.0
             a_draw = mean(clock["draws"], 18.0 * tries)
             share = needing()
             this = a_draw * (1 - drawing) if drawing is not None else a_check / 2 + share * a_draw
@@ -1844,7 +1974,7 @@ class Jobs:
             """Progress through the whole job, given progress through the things proper."""
             return clock["whole"] + (1 - clock["whole"]) * of_things
 
-        under = None
+        under, in_whole, own = None, {}, {}  # what each try made of each thing, in the whole picture and close up
         if whole:
             began, a_try = time.time(), []
 
@@ -1861,7 +1991,7 @@ class Jobs:
                             clock["whole"] * done / (pieces * tries))
 
             things[0]["state"] = "drawing"
-            under = redraw_whole(base, source, paint, tries, stopped, attempt, soft, enlarge, blur)
+            under = redraw_whole(base, source, paint, tries, stopped, attempt, soft, enlarge, blur, spots, in_whole)
             if under is None:
                 things[0]["state"] = "failed"
                 part, looked = set(), list(range(len(spots)))  # so every thing is looked at, as there is no redraw under them
@@ -1900,7 +2030,7 @@ class Jobs:
             else:
                 clock["draws"].append(time.time() - clock["began"])
             if state == "redrawn":
-                patch, at = detail
+                patch, at, own[index] = detail
                 patch.save(folder / f"{name}.thing{first + index}.png", "PNG", compress_level=1)
                 thing["at"] = list(at)
 
@@ -1908,7 +2038,92 @@ class Jobs:
             base, source, found, paint,
             (lambda close_up, what: self.lemonade.went_wrong(close_up, what, finder)) if check else None,
             progress, stopped, tries, watch, every, soft, enlarge, under, part)
+        for index in range(len(spots)):
+            made = own.get(index) if things[first + index]["state"] == "redrawn" else in_whole.get(index)
+            if made:
+                self._keep_tries(job_id, name, first + index, things[first + index], made,
+                                 "own" if index in own else "whole")
+        self._thumbs(job_id, name, variant, result)
         return result
+
+    def _keep_tries(self, job_id: str, name: str, index: int, thing: dict, made: dict, layer: str) -> None:
+        """Keep what every usable try made of one thing, so that another can be chosen afterwards.
+
+        `layer` is "own" for a thing redrawn close up, whose patch is laid over
+        the picture, or "whole" for one drawn with the whole picture, which
+        carries the try chosen for it unless another is picked.
+        """
+        folder = self.dir(job_id)
+        for old in folder.glob(glob.escape(f"{name}.thing{index}.try") + "*"):
+            old.unlink(missing_ok=True)
+        if layer == "whole":
+            (folder / f"{name}.thing{index}.png").unlink(missing_ok=True)
+            if made.get("at"):
+                thing["at"] = list(made["at"])
+        for key in ("tries", "auto", "pick", "layer", "tried"):
+            thing.pop(key, None)
+        if len(made.get("tries") or []) < 2:
+            return
+        for number, patch in enumerate(made["tries"]):
+            patch.save(folder / f"{name}.thing{index}.try{number}.png", "PNG", compress_level=1)
+        # The page fetches the small pictures again when this changes.
+        thing.update(tries=len(made["tries"]), auto=made["auto"], pick=made["auto"], layer=layer,
+                     tried=round(time.time() * 1000))
+
+    def _thumbs(self, job_id: str, name: str, variant: dict, result: Image.Image, only: int | None = None) -> None:
+        """Small pictures of each thing as each of its tries draws it, for choosing between them.
+
+        A thing too large to see in one at THUMB_PX is shown where its tries
+        differ most: on a caption that is usually a date or a name, on a
+        person their face.
+        """
+        folder, gray = self.dir(job_id), (self.jobs.get(job_id) or {}).get("input", {}).get("gray")
+        for index, thing in enumerate(variant.get("things") or []):
+            if not thing.get("tries") or (only is not None and index != only):
+                continue
+            try:
+                patches = []
+                for number in range(thing["tries"]):
+                    with Image.open(folder / f"{name}.thing{index}.try{number}.png") as patch:
+                        patch.load()
+                        patches.append(patch)
+            except OSError:
+                continue
+            left, top, right, bottom = thing["box"]
+            w, h = (right - left) * result.width, (bottom - top) * result.height
+            cx, cy = (left + right) / 2 * result.width, (top + bottom) / 2 * result.height
+            side = max(w, h) * 1.2
+            if side > THUMB_SPAN:
+                cx, cy = _most_different(patches, THUMB_SPAN, thing["at"])
+                side = THUMB_SPAN
+            box = tuple(round(v) for v in (cx - side / 2, cy - side / 2, cx + side / 2, cy + side / 2))
+            for number, patch in enumerate(patches):
+                view = result.crop(box).convert("RGB")
+                lay(view, patch, (thing["at"][0] - box[0], thing["at"][1] - box[1]))
+                (view.convert("L") if gray else view).resize((THUMB_PX, THUMB_PX), Image.LANCZOS).save(
+                    folder / f"{name}.thing{index}.try{number}.jpg", "JPEG", quality=88)
+
+    def _look_at(self, job_id: str, base_name: str, base: Image.Image, finder: str,
+                 notes: str) -> tuple[str, list]:
+        """What the vision model makes of a result: what it shows and what is in it.
+
+        It is asked once for each result, vision model and set of notes, and
+        the answer kept with the image: asking again takes a minute or more,
+        and at temperature 0 it would answer the same. Sharpen and Restore
+        details on the same result share it.
+        """
+        stamp = (self.jobs.get(job_id) or {}).get("variants", {}).get(base_name, {}).get("finished", 0)
+        asked = json.dumps([base_name, stamp, finder, notes, FIND_THINGS, FIND_NOTES])
+        path = self.dir(job_id) / f"seen.{hashlib.sha256(asked.encode()).hexdigest()[:16]}.json"
+        try:
+            seen = json.loads(path.read_text())
+            return str(seen["scene"]), [(tuple(float(v) for v in box), str(what)) for box, what in seen["things"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        scene, found = self.lemonade.find_things(base, finder, notes)
+        if found:  # an answer with nothing in it may have been cut short; it is asked again next time
+            path.write_text(json.dumps({"scene": scene, "things": found}))
+        return scene, found
 
     def _compose(self, job_id: str, name: str, variant: dict, without: int | None = None) -> Image.Image:
         """A details result rebuilt from the plain result and the redraws that are switched on."""
@@ -1916,8 +2131,11 @@ class Jobs:
         try:
             with Image.open(folder / f"{variant['base']}.png") as result:
                 result.load()
-            for index, thing in enumerate(variant["things"]):
-                if thing["state"] == "redrawn" and index != without:
+            things = variant["things"]
+            whole = things[0].get("whole") and things[0]["state"] == "redrawn"
+            for index, thing in enumerate(things):
+                picked = whole and thing.get("layer") == "whole" and thing.get("pick") != thing.get("auto")
+                if (thing["state"] == "redrawn" or picked) and index != without:
                     with Image.open(folder / f"{name}.thing{index}.png") as patch:
                         lay(result, patch, thing["at"])
         except OSError:
@@ -1937,7 +2155,11 @@ class Jobs:
         return under
 
     def _redo(self, job_id: str, name: str, variant: dict, index: int) -> None:
-        """Redraw one thing of a finished details result again and put the new redraw in its place."""
+        """Redraw one thing of a finished details result again and put the new redraw in its place.
+
+        Redrawing the whole picture again also gives the things drawn with it
+        new tries to choose from.
+        """
         folder, task, thing = self.dir(job_id), variant["task"], variant["things"][index]
         tries = (variant.get("options") or {}).get("tries") or self.settings.detail_tries
         _, paint, _, soft, enlarge, blur = self._painter(variant)
@@ -1954,6 +2176,7 @@ class Jobs:
             self._stage(task, f"Redrawing {thing['what']}" + (f" (try {number + 1} of {tries})" if tries > 1 else ""),
                         number / tries)
 
+        made: dict = {}
         if thing.get("whole"):
             def stretch(piece: int, pieces: int, number: int) -> None:
                 where = f" (part {piece + 1} of {pieces})" if pieces > 1 else ""
@@ -1961,7 +2184,8 @@ class Jobs:
                 self._stage(task, f"Redrawing the whole picture{where}" + (f" ({step})" if step else ""),
                             (piece * tries + (number if number >= 0 else tries)) / (pieces * tries))
 
-            under = redraw_whole(base, source, paint, tries, stopped, stretch, soft, enlarge, blur)
+            spots = [{"what": t["what"], "box": t["box"]} for t in variant["things"][1:]]
+            under = redraw_whole(base, source, paint, tries, stopped, stretch, soft, enlarge, blur, spots, made)
             patch = None if under is None else (under, (0, 0))
         else:
             with self.composing:
@@ -1969,7 +2193,7 @@ class Jobs:
                 under = self._whole(job_id, name, variant)
             patch = redraw_thing(around, base.convert("RGB"), source.convert("RGB"),
                                  {"what": thing["what"], "box": thing["box"]}, paint, tries, stopped, attempt,
-                                 soft, enlarge, under)
+                                 soft, enlarge, under, made)
         if patch is None:
             what = "the whole picture" if thing.get("whole") else thing["what"]
             raise UserError(f"The redraw of {what} came back blurrier than the upscale, so nothing changed.")
@@ -1977,7 +2201,16 @@ class Jobs:
         with self.composing:
             patch[0].save(folder / f"{name}.thing{index}.png", "PNG", compress_level=1)
             thing.update(state="redrawn", at=list(patch[1]))
-            self._store(job_id, name, self._compose(job_id, name, variant), variant)
+            if thing.get("whole"):
+                # The things drawn with it get the new picture's tries; those redrawn close up keep theirs.
+                for number, other in enumerate(variant["things"][1:], start=1):
+                    if other.get("layer") != "own" and other["state"] not in ("redrawn", "off"):
+                        self._keep_tries(job_id, name, number, other, made.get(number - 1) or {}, "whole")
+            else:
+                self._keep_tries(job_id, name, index, thing, made, "own")
+            result = self._compose(job_id, name, variant)
+            self._store(job_id, name, result, variant)
+            self._thumbs(job_id, name, variant, result, None if thing.get("whole") else index)
         with self.lock:
             variant.pop("task", None)
 
@@ -2217,6 +2450,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(self.jobs.public(self.jobs.cancel(job_id, query.get("variant", ""))))
             if method == "DELETE" and len(rest) == 2 and rest[0] == "variants":
                 return self._json(self.jobs.public(self.jobs.discard(job_id, rest[1])))
+            if method == "POST" and rest == ["pick"]:
+                self._body()
+                try:
+                    index, number = int(query.get("index", "")), int(query.get("try", ""))
+                except ValueError:
+                    raise UserError("Name the thing and the try by number.") from None
+                return self._json(self.jobs.public(self.jobs.pick(job_id, query.get("variant", ""), index, number)))
+            if method == "GET" and len(rest) == 4 and rest[0] == "try" and MODEL_NAME.match(rest[1]) \
+                    and rest[2].isdigit() and rest[3].isdigit():
+                self.jobs.get(job_id)
+                return self._file(self.jobs.dir(job_id) / f"{rest[1]}.thing{int(rest[2])}.try{int(rest[3])}.jpg",
+                                  "image/jpeg")
             if method == "POST" and rest in (["things"], ["redo"]):
                 self._body()
                 try:
